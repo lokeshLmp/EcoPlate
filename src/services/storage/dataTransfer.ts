@@ -151,6 +151,7 @@ export function sanitizeWasteLogs(raw: unknown): WasteLogEntry[] {
       unit,
       normalizedKg,
       outcome,
+      rescuedFromExpiry: typeof obj.rescuedFromExpiry === 'boolean' ? obj.rescuedFromExpiry : undefined,
       estimatedCo2eKg,
       date,
       source: obj.source === 'sample' ? 'sample' : 'user',

@@ -37,6 +37,31 @@ export interface EcoPlateSnapshot {
 
 const FALLBACK_KEY = 'ecoplate_fallback_snapshot_v1';
 
+export class StoragePersistenceError extends Error {
+  constructor(message: string, public readonly isQuotaError = false) {
+    super(message);
+    this.name = 'StoragePersistenceError';
+  }
+}
+
+function isQuotaDomError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: string }).name;
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED';
+}
+
+function formatWriteError(err: unknown, context: string): StoragePersistenceError {
+  if (err instanceof StoragePersistenceError) return err;
+  if (isQuotaDomError(err)) {
+    return new StoragePersistenceError(
+      `Browser storage quota exceeded while ${context}. Export a backup and clear old entries.`,
+      true
+    );
+  }
+  const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+  return new StoragePersistenceError(`Failed while ${context}${detail}.`);
+}
+
 function isIndexedDbSupported(): boolean {
   return typeof indexedDB !== 'undefined';
 }
@@ -68,8 +93,15 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
 
+    request.onblocked = () =>
+      reject(
+        new StoragePersistenceError(
+          'Database upgrade is blocked by another open EcoPlate tab. Close other tabs and retry.'
+        )
+      );
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
+    request.onerror = () =>
+      reject(formatWriteError(request.error, 'opening local IndexedDB storage'));
   });
 }
 
@@ -79,11 +111,16 @@ function readAllFromStore<T>(db: IDBDatabase, storeName: StoreName): Promise<T[]
     const store = tx.objectStore(storeName);
     const req = store.getAll();
     req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
-    req.onerror = () => reject(req.error ?? new Error(`Failed reading store ${storeName}`));
+    req.onerror = () => reject(formatWriteError(req.error, `reading ${storeName}`));
+    tx.onabort = () => reject(formatWriteError(tx.error, `reading ${storeName} (aborted)`));
   });
 }
 
-function replaceStoreItems<T>(db: IDBDatabase, storeName: StoreName, items: T[]): Promise<void> {
+export function replaceStoreItems<T>(
+  db: IDBDatabase,
+  storeName: StoreName,
+  items: T[]
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     const store = tx.objectStore(storeName);
@@ -92,7 +129,9 @@ function replaceStoreItems<T>(db: IDBDatabase, storeName: StoreName, items: T[])
       store.put(item);
     }
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error(`Failed writing store ${storeName}`));
+    tx.onerror = () => reject(formatWriteError(tx.error, `saving ${storeName}`));
+    tx.onabort = () =>
+      reject(formatWriteError(tx.error, `saving ${storeName} (transaction aborted)`));
   });
 }
 
@@ -122,8 +161,8 @@ function writeFallbackSnapshot(data: {
 }): void {
   try {
     window.localStorage.setItem(FALLBACK_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore storage quota errors gracefully
+  } catch (err) {
+    throw formatWriteError(err, 'saving to browser fallback storage');
   }
 }
 
@@ -157,7 +196,6 @@ export const storageService = {
       const shoppingList = sanitizeShoppingList(rawShopping);
       const wasteLogs = sanitizeWasteLogs(rawWaste);
 
-      // Migrate legacy zp_pantry if present and DB pantry is empty
       const legacyItems = extractLegacyPantryItems();
       if (legacyItems.length > 0 && pantry.length === 0) {
         pantry = legacyItems;
@@ -198,6 +236,8 @@ export const storageService = {
     try {
       db = await openDatabase();
       await replaceStoreItems(db, STORE_NAMES.PANTRY, clean);
+    } catch (err) {
+      throw formatWriteError(err, 'saving pantry items');
     } finally {
       db?.close();
     }
@@ -214,6 +254,8 @@ export const storageService = {
     try {
       db = await openDatabase();
       await replaceStoreItems(db, STORE_NAMES.MEAL_PLANS, clean);
+    } catch (err) {
+      throw formatWriteError(err, 'saving meal plans');
     } finally {
       db?.close();
     }
@@ -230,6 +272,8 @@ export const storageService = {
     try {
       db = await openDatabase();
       await replaceStoreItems(db, STORE_NAMES.SHOPPING_LIST, clean);
+    } catch (err) {
+      throw formatWriteError(err, 'saving shopping list');
     } finally {
       db?.close();
     }
@@ -246,6 +290,8 @@ export const storageService = {
     try {
       db = await openDatabase();
       await replaceStoreItems(db, STORE_NAMES.WASTE_LOGS, clean);
+    } catch (err) {
+      throw formatWriteError(err, 'saving waste logs');
     } finally {
       db?.close();
     }
@@ -270,13 +316,13 @@ export const storageService = {
   },
 
   async importSnapshot(payload: EcoPlateExportPayload): Promise<EcoPlateSnapshot> {
-    const prefs = savePreferences(payload.preferences);
     await Promise.all([
       storageService.savePantry(payload.pantry),
       storageService.saveMealPlans(payload.mealPlans),
       storageService.saveShoppingList(payload.shoppingList),
       storageService.saveWasteLogs(payload.wasteLogs),
     ]);
+    const prefs = savePreferences(payload.preferences);
     return {
       pantry: payload.pantry,
       mealPlans: payload.mealPlans,

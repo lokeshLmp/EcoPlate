@@ -19,12 +19,16 @@ import { toLocalDateString } from '@/utils/date';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Badge } from '@/components/common/Badge';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { DraftNumberInput } from '@/components/common/DraftNumberInput';
+
+const MAX_IMPORT_BYTES = 5_000_000;
 
 const SystemPage: React.FC = () => {
   const formId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { theme, setTheme } = useTheme();
   const {
+    loading,
     storageMode,
     pantry,
     mealPlans,
@@ -46,28 +50,43 @@ const SystemPage: React.FC = () => {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const handleExport = async () => {
-    const payload = await exportAllData();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `ecoplate-backup-${toLocalDateString()}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    setStatusMessage({
-      type: 'success',
-      text: 'Exported your EcoPlate data backup as JSON.',
-    });
+    try {
+      const payload = await exportAllData();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ecoplate-backup-${toLocalDateString()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setStatusMessage({
+        type: 'success',
+        text: 'Exported your EcoPlate data backup as JSON.',
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to export backup file.',
+      });
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    if (file.size === 0 || file.size > MAX_IMPORT_BYTES) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Backup file is empty or exceeds the 5 MB safety limit.',
+      });
+      return;
+    }
 
     try {
       const text = await file.text();
@@ -83,10 +102,43 @@ const SystemPage: React.FC = () => {
           text: 'Backup imported and validated successfully.',
         });
       }
-    } catch {
+    } catch (err) {
       setStatusMessage({
         type: 'error',
-        text: 'Unable to read the selected file.',
+        text: err instanceof Error ? err.message : 'Unable to read the selected file.',
+      });
+    }
+  };
+
+  const handleSampleToggle = async (action: 'load' | 'clear') => {
+    try {
+      if (action === 'load') {
+        await loadSampleData();
+        setStatusMessage({ type: 'success', text: 'Loaded sample kitchen dataset.' });
+      } else {
+        await clearSampleData();
+        setStatusMessage({ type: 'success', text: 'Cleared sample kitchen items.' });
+      }
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed updating sample dataset.',
+      });
+    }
+  };
+
+  const handleReset = async () => {
+    setConfirmResetOpen(false);
+    try {
+      await resetAllData();
+      setStatusMessage({
+        type: 'success',
+        text: 'All local EcoPlate data has been cleared.',
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed clearing local EcoPlate data.',
       });
     }
   };
@@ -119,201 +171,201 @@ const SystemPage: React.FC = () => {
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Local Storage & Backup Controls */}
-        <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Database className="h-5 w-5 text-forest dark:text-lime" aria-hidden="true" />
-              <h2 className="font-serif text-2xl text-forest-dark dark:text-cream">
-                Local Browser Storage
-              </h2>
+      {loading ? (
+        <div className="grid gap-6 lg:grid-cols-2" aria-label="Loading storage status">
+          <div className="h-64 animate-pulse rounded-2xl bg-sand/70 dark:bg-white/5" />
+          <div className="h-64 animate-pulse rounded-2xl bg-sand/70 dark:bg-white/5" />
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Database className="h-5 w-5 text-forest dark:text-lime" aria-hidden="true" />
+                <h2 className="font-serif text-2xl text-forest-dark dark:text-cream">
+                  Local Browser Storage
+                </h2>
+              </div>
+              <Badge variant="accent">
+                {storageMode === 'indexeddb' ? 'IndexedDB' : 'localStorage Fallback'} • v
+                {STORAGE_SCHEMA_VERSION}
+              </Badge>
             </div>
-            <Badge variant="accent">
-              {storageMode === 'indexeddb' ? 'IndexedDB' : 'localStorage Fallback'} • v
-              {STORAGE_SCHEMA_VERSION}
-            </Badge>
-          </div>
 
-          <p className="mt-3 text-sm leading-relaxed text-forest-dark/75 dark:text-cream/75">
-            Your pantry inventory, meal plans, shopping list, and waste history are stored locally
-            on this browser. EcoPlate has no cloud database and does{' '}
-            <strong>not automatically synchronize between devices</strong>. Use Export Backup to
-            transfer or archive your records.
-          </p>
+            <p className="mt-3 text-sm leading-relaxed text-forest-dark/75 dark:text-cream/75">
+              Your pantry inventory, meal plans, shopping list, and waste history are stored locally
+              on this browser. EcoPlate has no cloud database and does{' '}
+              <strong>not automatically synchronize between devices</strong>. Use Export Backup to
+              transfer or archive your records.
+            </p>
 
-          <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
-              <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Pantry</dt>
-              <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
-                {pantry.length}
-              </dd>
-            </div>
-            <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
-              <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Meals</dt>
-              <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
-                {mealPlans.length}
-              </dd>
-            </div>
-            <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
-              <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Shopping</dt>
-              <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
-                {shoppingList.length}
-              </dd>
-            </div>
-            <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
-              <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Waste Logs</dt>
-              <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
-                {wasteLogs.length}
-              </dd>
-            </div>
-          </dl>
+            <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
+                <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Pantry</dt>
+                <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
+                  {pantry.length}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
+                <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Meals</dt>
+                <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
+                  {mealPlans.length}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
+                <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Shopping</dt>
+                <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
+                  {shoppingList.length}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-cream p-3 dark:bg-[#101C15]">
+                <dt className="text-xs text-forest-dark/65 dark:text-cream/65">Waste Logs</dt>
+                <dd className="mt-0.5 font-serif text-xl text-forest-dark dark:text-cream">
+                  {wasteLogs.length}
+                </dd>
+              </div>
+            </dl>
 
-          <div className="mt-6 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => void handleExport()}
-              className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-xs font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              Export JSON Backup
-            </button>
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-xl border border-forest/20 px-4 py-2.5 text-xs font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              Import JSON Backup
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              aria-label="Import EcoPlate JSON backup file"
-              className="hidden"
-              onChange={(e) => void handleImportFile(e)}
-            />
-
-            {preferences.sampleDataLoaded ? (
+            <div className="mt-6 flex flex-wrap gap-3">
               <button
                 type="button"
-                onClick={() => void clearSampleData()}
-                className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+                onClick={() => void handleExport()}
+                className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-xs font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
               >
-                Clear Sample Data
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Export JSON Backup
               </button>
-            ) : (
+
               <button
                 type="button"
-                onClick={() => void loadSampleData()}
+                onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-2 rounded-xl border border-forest/20 px-4 py-2.5 text-xs font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
               >
-                <Sprout className="h-4 w-4" aria-hidden="true" />
-                Load Sample Kitchen
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                Import JSON Backup
               </button>
-            )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                aria-label="Import EcoPlate JSON backup file"
+                className="hidden"
+                onChange={(e) => void handleImportFile(e)}
+              />
 
-            <button
-              type="button"
-              onClick={() => setConfirmResetOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2.5 text-xs font-semibold text-spoil transition hover:bg-red-50 dark:border-red-900/60 dark:hover:bg-red-950/40"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              Reset All Data
-            </button>
-          </div>
-        </section>
+              {preferences.sampleDataLoaded ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSampleToggle('clear')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+                >
+                  Clear Sample Data
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleSampleToggle('load')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-forest/20 px-4 py-2.5 text-xs font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
+                >
+                  <Sprout className="h-4 w-4" aria-hidden="true" />
+                  Load Sample Kitchen
+                </button>
+              )}
 
-        {/* Household Preferences & Security */}
-        <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
-          <h2 className="font-serif text-2xl text-forest-dark dark:text-cream">
-            Preferences &amp; Security
-          </h2>
-
-          <div className="mt-5 space-y-4">
-            <div>
-              <label
-                htmlFor={`${formId}-theme`}
-                className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2.5 text-xs font-semibold text-spoil transition hover:bg-red-50 dark:border-red-900/60 dark:hover:bg-red-950/40"
               >
-                Appearance Theme
-              </label>
-              <select
-                id={`${formId}-theme`}
-                value={theme}
-                onChange={(e) => setTheme(e.target.value as Theme)}
-                className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
-              >
-                <option value="system">System Default</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Reset All Data
+              </button>
             </div>
+          </section>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+          <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
+            <h2 className="font-serif text-2xl text-forest-dark dark:text-cream">
+              Preferences &amp; Security
+            </h2>
+
+            <div className="mt-5 space-y-4">
               <div>
                 <label
-                  htmlFor={`${formId}-threshold`}
+                  htmlFor={`${formId}-theme`}
                   className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
                 >
-                  &ldquo;Use Soon&rdquo; Window (Days)
+                  Appearance Theme
                 </label>
-                <input
-                  id={`${formId}-threshold`}
-                  type="number"
-                  min={1}
-                  max={14}
-                  value={preferences.useSoonDaysThreshold}
-                  onChange={(e) => {
-                    const num = Math.max(1, Math.min(14, Math.round(Number(e.target.value) || 3)));
-                    updatePreferences({ useSoonDaysThreshold: num });
-                  }}
+                <select
+                  id={`${formId}-theme`}
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value as Theme)}
                   className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor={`${formId}-servings`}
-                  className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
                 >
-                  Default Meal Servings
-                </label>
-                <input
-                  id={`${formId}-servings`}
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={preferences.defaultHouseholdServings}
-                  onChange={(e) => {
-                    const num = Math.max(1, Math.min(12, Math.round(Number(e.target.value) || 2)));
-                    updatePreferences({ defaultHouseholdServings: num });
-                  }}
-                  className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
-                />
+                  <option value="system">System Default</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor={`${formId}-threshold`}
+                    className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
+                  >
+                    &ldquo;Use Soon&rdquo; Window (Days)
+                  </label>
+                  <DraftNumberInput
+                    id={`${formId}-threshold`}
+                    value={preferences.useSoonDaysThreshold}
+                    min={1}
+                    max={14}
+                    step={1}
+                    integer
+                    onCommit={(num) => updatePreferences({ useSoonDaysThreshold: num })}
+                    className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`${formId}-servings`}
+                    className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
+                  >
+                    Default Meal Servings
+                  </label>
+                  <DraftNumberInput
+                    id={`${formId}-servings`}
+                    value={preferences.defaultHouseholdServings}
+                    min={1}
+                    max={12}
+                    step={1}
+                    integer
+                    onCommit={(num) => updatePreferences({ defaultHouseholdServings: num })}
+                    className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="mt-6 rounded-2xl border border-forest/10 bg-cream/70 p-4 dark:border-white/10 dark:bg-[#101C15]/80">
-            <div className="flex items-center gap-2 text-forest dark:text-lime">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              <h3 className="font-mono text-xs font-semibold uppercase tracking-wider">
-                Zero-Credential Static Architecture
-              </h3>
+            <div className="mt-6 rounded-2xl border border-forest/10 bg-cream/70 p-4 dark:border-white/10 dark:bg-[#101C15]/80">
+              <div className="flex items-center gap-2 text-forest dark:text-lime">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider">
+                  Zero-Credential Static Architecture
+                </h3>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-forest-dark/75 dark:text-cream/75">
+                EcoPlate operates entirely client-side with deterministic recipe matching, calendar
+                expiry rules, and curated culinary substitutions. No third-party AI API keys or
+                secret credentials are embedded in or required by this deployment.
+              </p>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-forest-dark/75 dark:text-cream/75">
-              EcoPlate operates entirely client-side with deterministic recipe matching, calendar
-              expiry rules, and curated culinary substitutions. No third-party AI API keys or
-              secret credentials are embedded in or required by this deployment.
-            </p>
-          </div>
-        </section>
-      </div>
+          </section>
+        </div>
+      )}
 
-      {/* Environmental Calculation Methodology */}
       <section className="mt-6 rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
         <h2 className="font-serif text-2xl text-forest-dark dark:text-cream">
           Environmental Calculation Methodology
@@ -357,15 +409,7 @@ const SystemPage: React.FC = () => {
         confirmLabel="Yes, Reset Everything"
         destructive
         onCancel={() => setConfirmResetOpen(false)}
-        onConfirm={() => {
-          setConfirmResetOpen(false);
-          void resetAllData().then(() =>
-            setStatusMessage({
-              type: 'success',
-              text: 'All local EcoPlate data has been cleared.',
-            })
-          );
-        }}
+        onConfirm={() => void handleReset()}
       />
     </div>
   );

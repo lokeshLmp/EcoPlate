@@ -1,4 +1,4 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -10,6 +10,9 @@ interface ModalProps {
   maxWidthClass?: string;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const Modal: React.FC<ModalProps> = ({
   open,
   onClose,
@@ -19,15 +22,67 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidthClass = 'max-w-2xl',
 }) => {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const dialogEl = dialogRef.current;
+    if (dialogEl) {
+      const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      const firstTarget = focusables[0] ?? dialogEl;
+      firstTarget.focus();
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogEl) {
+        const focusables = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+
+        if (e.shiftKey && (document.activeElement === first || !dialogEl.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !dialogEl.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      previousFocusRef.current?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -40,10 +95,12 @@ export const Modal: React.FC<ModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-2xl border border-forest/15 bg-white p-6 shadow-xl dark:border-white/10 dark:bg-[#17291F]`}
+        tabIndex={-1}
+        className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-2xl border border-forest/15 bg-white p-6 shadow-xl outline-none dark:border-white/10 dark:bg-[#17291F]`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-forest/10 pb-4 dark:border-white/10">
           <div>

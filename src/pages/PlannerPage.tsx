@@ -20,6 +20,7 @@ import { ShoppingListPanel } from '@/components/planner/ShoppingListPanel';
 
 const PlannerPage: React.FC = () => {
   const {
+    loading,
     pantry,
     mealPlans,
     shoppingList,
@@ -30,7 +31,7 @@ const PlannerPage: React.FC = () => {
     updateShoppingItem,
     removeShoppingItem,
     clearPurchasedShoppingItems,
-    addPantryItem,
+    addPantryItems,
   } = useAppData();
 
   const [weekStartDate, setWeekStartDate] = useState(() => getWeekStartDate());
@@ -93,10 +94,12 @@ const PlannerPage: React.FC = () => {
   };
 
   const handleMovePurchasedToPantry = async (purchased: ShoppingListItem[]) => {
+    if (purchased.length === 0) return;
     const today = toLocalDateString();
     const defaultExpiry = addDaysToDateString(today, 7);
-    for (const item of purchased) {
-      await addPantryItem({
+
+    await addPantryItems(
+      purchased.map((item) => ({
         name: item.name,
         quantity: item.quantity,
         unit: item.unit,
@@ -104,9 +107,10 @@ const PlannerPage: React.FC = () => {
         purchaseDate: today,
         expiryDate: defaultExpiry,
         notes: 'Added from shopping list',
-      });
-    }
+      }))
+    );
     await clearPurchasedShoppingItems();
+    setGenerationNotice(`Moved ${purchased.length} purchased item(s) to your pantry.`);
   };
 
   const unpurchasedCount = shoppingList.filter((i) => !i.purchased).length;
@@ -163,7 +167,13 @@ const PlannerPage: React.FC = () => {
         </div>
       ) : null}
 
-      {activeView === 'shopping' ? (
+      {loading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Loading meal planner">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-64 animate-pulse rounded-2xl bg-sand/70 dark:bg-white/5" />
+          ))}
+        </div>
+      ) : activeView === 'shopping' ? (
         <ShoppingListPanel
           items={shoppingList}
           onAddItems={addShoppingItems}

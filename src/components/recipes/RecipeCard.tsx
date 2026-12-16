@@ -9,7 +9,14 @@ interface RecipeCardProps {
 }
 
 export const RecipeCard: React.FC<RecipeCardProps> = ({ match, onSelect }) => {
-  const { recipe, matchPercentage, missingIngredients, expiringMatchedCount, canMakeNow } = match;
+  const {
+    recipe,
+    matchPercentage,
+    missingIngredients,
+    partialIngredients,
+    expiringMatchedCount,
+    canMakeNow,
+  } = match;
   const totalTime = recipe.prepMinutes + recipe.cookMinutes;
 
   return (
@@ -57,17 +64,29 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({ match, onSelect }) => {
       </div>
 
       <div className="mt-5 border-t border-forest/10 pt-4 dark:border-white/10">
-        {missingIngredients.length === 0 ? (
+        {canMakeNow ? (
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            All required ingredients are currently in your pantry.
+            All required ingredients are covered in your pantry.
           </p>
         ) : (
-          <p className="text-xs text-forest-dark/70 dark:text-cream/70">
-            Missing ({missingIngredients.length}):{' '}
-            <span className="font-medium text-forest-dark dark:text-cream">
-              {missingIngredients.map((m) => m.name).join(', ')}
-            </span>
-          </p>
+          <div className="space-y-1 text-xs text-forest-dark/70 dark:text-cream/70">
+            {partialIngredients.length > 0 ? (
+              <p>
+                Partial stock ({partialIngredients.length}):{' '}
+                <span className="font-medium text-amber-800 dark:text-amber-300">
+                  {partialIngredients.map((p) => p.name).join(', ')}
+                </span>
+              </p>
+            ) : null}
+            {missingIngredients.length > 0 ? (
+              <p>
+                Missing ({missingIngredients.length}):{' '}
+                <span className="font-medium text-forest-dark dark:text-cream">
+                  {missingIngredients.map((m) => m.name).join(', ')}
+                </span>
+              </p>
+            ) : null}
+          </div>
         )}
 
         <button

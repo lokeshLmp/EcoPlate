@@ -18,6 +18,7 @@ import { PantryItemCard } from '@/components/pantry/PantryItemCard';
 
 const PantryPage: React.FC = () => {
   const {
+    loading,
     pantry,
     preferences,
     addPantryItem,
@@ -70,11 +71,12 @@ const PantryPage: React.FC = () => {
         actions={
           <button
             type="button"
+            disabled={loading}
             onClick={() => {
               setEditingItem(null);
               setFormOpen(true);
             }}
-            className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
+            className="inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-mid disabled:opacity-60 dark:bg-lime dark:text-forest-dark"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Add Ingredient
@@ -82,7 +84,7 @@ const PantryPage: React.FC = () => {
         }
       />
 
-      {urgentCount > 0 ? (
+      {!loading && urgentCount > 0 ? (
         <div
           role="status"
           className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
@@ -90,18 +92,44 @@ const PantryPage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
             <span>
-              <strong>{summary.expiringToday}</strong> item(s) expire today and{' '}
-              <strong>{summary.expired}</strong> item(s) are past their expiry date. Prioritize
-              items marked Use Soon or Expiring Today first.
+              {summary.expiringToday > 0 && summary.expired > 0 ? (
+                <>
+                  <strong>{summary.expiringToday}</strong> item(s) expire today and{' '}
+                  <strong>{summary.expired}</strong> item(s) are past their expiry date.
+                </>
+              ) : summary.expiringToday > 0 ? (
+                <>
+                  <strong>{summary.expiringToday}</strong> item(s) expire today—plan to use them
+                  first.
+                </>
+              ) : (
+                <>
+                  <strong>{summary.expired}</strong> item(s) are past their expiry date—review and
+                  log them.
+                </>
+              )}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Expiring Today')}
-            className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800 dark:bg-amber-400 dark:text-forest-dark"
-          >
-            Filter Expiring Today
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {summary.expiringToday > 0 ? (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('Expiring Today')}
+                className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800 dark:bg-amber-400 dark:text-forest-dark"
+              >
+                Filter Expiring Today
+              </button>
+            ) : null}
+            {summary.expired > 0 ? (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('Expired')}
+                className="rounded-lg bg-red-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 dark:bg-red-400 dark:text-forest-dark"
+              >
+                Filter Expired
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -111,7 +139,6 @@ const PantryPage: React.FC = () => {
         onSelectFilter={setStatusFilter}
       />
 
-      {/* Search, Filter, Sort toolbar */}
       <div className="mb-6 grid gap-3 rounded-2xl border border-forest/15 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-white/10 dark:bg-[#17291F]">
         <div className="relative sm:col-span-2">
           <label htmlFor="pantry-search" className="sr-only">
@@ -168,7 +195,13 @@ const PantryPage: React.FC = () => {
         </div>
       </div>
 
-      {pantry.length === 0 ? (
+      {loading ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" aria-label="Loading pantry">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-48 animate-pulse rounded-2xl bg-sand/70 dark:bg-white/5" />
+          ))}
+        </div>
+      ) : pantry.length === 0 ? (
         <EmptyState
           icon={Package}
           title="Your pantry is currently empty"
@@ -188,7 +221,7 @@ const PantryPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => void loadSampleData()}
+                onClick={() => void loadSampleData().catch(() => undefined)}
                 className="inline-flex items-center gap-2 rounded-xl border border-forest/20 px-5 py-2.5 text-sm font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
               >
                 <Sprout className="h-4 w-4" aria-hidden="true" />
@@ -227,9 +260,9 @@ const PantryPage: React.FC = () => {
                 setFormOpen(true);
               }}
               onDelete={(target) => setDeletingItem(target)}
-              onRecordOutcome={(id, outcome) => void recordPantryOutcome(id, outcome)}
+              onRecordOutcome={(id, outcome) => void recordPantryOutcome(id, outcome).catch(() => undefined)}
               onTogglePriority={(target) =>
-                void updatePantryItem(target.id, { isPriority: !target.isPriority })
+                void updatePantryItem(target.id, { isPriority: !target.isPriority }).catch(() => undefined)
               }
             />
           ))}
@@ -265,7 +298,7 @@ const PantryPage: React.FC = () => {
         onCancel={() => setDeletingItem(null)}
         onConfirm={() => {
           if (deletingItem) {
-            void deletePantryItem(deletingItem.id);
+            void deletePantryItem(deletingItem.id).catch(() => undefined);
           }
           setDeletingItem(null);
         }}

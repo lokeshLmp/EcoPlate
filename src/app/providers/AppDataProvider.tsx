@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEFAULT_PREFERENCES } from '@/constants';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IngredientCategory,
   MeasurementUnit,
@@ -11,30 +10,48 @@ import {
   WasteOutcome,
 } from '@/types';
 import { storageService } from '@/services/storage/ecoPlateDb';
+import { loadPreferences } from '@/services/storage/preferencesStorage';
 import { validateImportPayload } from '@/services/storage/dataTransfer';
 import { buildSampleDataset } from '@/data/sampleData';
+import { classifyExpiry } from '@/services/inventory/expiryService';
 import { createId } from '@/utils/validation';
 import { toApproximateKg } from '@/utils/units';
 import { estimateCo2eKg } from '@/data/sustainabilityFactors';
 import { toLocalDateString } from '@/utils/date';
-
 import { AppDataContext, AppDataContextValue } from '@/app/providers/appDataContext';
 
 export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [storageMode, setStorageMode] = useState<'indexeddb' | 'fallback'>('indexeddb');
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [pantry, setPantry] = useState<PantryItem[]>([]);
   const [mealPlans, setMealPlans] = useState<PlannedMealEntry[]>([]);
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>([]);
   const [wasteLogs, setWasteLogs] = useState<WasteLogEntry[]>([]);
-  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [preferences, setPreferences] = useState<UserPreferences>(() => loadPreferences());
+
+  // Refs prevent stale closures across sequential async writes and rapid updates
+  const pantryRef = useRef<PantryItem[]>(pantry);
+  const mealPlansRef = useRef<PlannedMealEntry[]>(mealPlans);
+  const shoppingListRef = useRef<ShoppingListItem[]>(shoppingList);
+  const wasteLogsRef = useRef<WasteLogEntry[]>(wasteLogs);
+  const preferencesRef = useRef<UserPreferences>(preferences);
+
+  const loadPromiseRef = useRef<Promise<void> | null>(null);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let active = true;
-    storageService
+    const loadPromise = storageService
       .loadAll()
       .then((snapshot) => {
         if (!active) return;
+        pantryRef.current = snapshot.pantry;
+        mealPlansRef.current = snapshot.mealPlans;
+        shoppingListRef.current = snapshot.shoppingList;
+        wasteLogsRef.current = snapshot.wasteLogs;
+        preferencesRef.current = snapshot.preferences;
+
         setPantry(snapshot.pantry);
         setMealPlans(snapshot.mealPlans);
         setShoppingList(snapshot.shoppingList);
@@ -42,296 +59,585 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setPreferences(snapshot.preferences);
         setStorageMode(snapshot.storageMode);
       })
+      .catch((err) => {
+        if (!active) return;
+        setStorageError(
+          err instanceof Error ? err.message : 'Unable to load local EcoPlate data.'
+        );
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    loadPromiseRef.current = loadPromise;
     return () => {
       active = false;
     };
   }, []);
 
+  const enqueueMutation = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const run = async () => {
+      if (loadPromiseRef.current) {
+        await loadPromiseRef.current;
+      }
+      return task();
+    };
+    const next = writeQueueRef.current.then(run, run);
+    writeQueueRef.current = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }, []);
+
+  const clearStorageError = useCallback(() => {
+    setStorageError(null);
+  }, []);
+
+  const persistWithRollback = useCallback(async (action: () => Promise<void>, rollback: () => void) => {
+    try {
+      setStorageError(null);
+      await action();
+    } catch (err) {
+      rollback();
+      const message =
+        err instanceof Error ? err.message : 'Failed to save changes to local browser storage.';
+      setStorageError(message);
+      throw err;
+    }
+  }, []);
+
+  const addPantryItems = useCallback(
+    (inputs: Array<Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>>) =>
+      enqueueMutation(async () => {
+        if (inputs.length === 0) return;
+        const now = new Date().toISOString();
+        const created: PantryItem[] = inputs.map((input) => ({
+          ...input,
+          id: createId('pantry'),
+          createdAt: now,
+          updatedAt: now,
+        }));
+        const prev = pantryRef.current;
+        const updated = [...created, ...prev];
+        pantryRef.current = updated;
+        setPantry(updated);
+
+        await persistWithRollback(
+          () => storageService.savePantry(updated),
+          () => {
+            pantryRef.current = prev;
+            setPantry(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
+  );
+
   const addPantryItem = useCallback(
-    async (input: Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>) => {
-      const now = new Date().toISOString();
-      const nextItem: PantryItem = {
-        ...input,
-        id: createId('pantry'),
-        createdAt: now,
-        updatedAt: now,
-      };
-      const updated = [nextItem, ...pantry];
-      setPantry(updated);
-      await storageService.savePantry(updated);
-    },
-    [pantry]
+    (input: Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>) => addPantryItems([input]),
+    [addPantryItems]
   );
 
   const updatePantryItem = useCallback(
-    async (id: string, patch: Partial<Omit<PantryItem, 'id' | 'createdAt'>>) => {
-      const now = new Date().toISOString();
-      const updated = pantry.map((item) =>
-        item.id === id ? { ...item, ...patch, updatedAt: now } : item
-      );
-      setPantry(updated);
-      await storageService.savePantry(updated);
-    },
-    [pantry]
+    (id: string, patch: Partial<Omit<PantryItem, 'id' | 'createdAt'>>) =>
+      enqueueMutation(async () => {
+        const now = new Date().toISOString();
+        const prev = pantryRef.current;
+        const updated = prev.map((item) =>
+          item.id === id ? { ...item, ...patch, updatedAt: now } : item
+        );
+        pantryRef.current = updated;
+        setPantry(updated);
+
+        await persistWithRollback(
+          () => storageService.savePantry(updated),
+          () => {
+            pantryRef.current = prev;
+            setPantry(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const deletePantryItem = useCallback(
-    async (id: string) => {
-      const updated = pantry.filter((item) => item.id !== id);
-      setPantry(updated);
-      await storageService.savePantry(updated);
-    },
-    [pantry]
+    (id: string) =>
+      enqueueMutation(async () => {
+        const prev = pantryRef.current;
+        const updated = prev.filter((item) => item.id !== id);
+        pantryRef.current = updated;
+        setPantry(updated);
+
+        await persistWithRollback(
+          () => storageService.savePantry(updated),
+          () => {
+            pantryRef.current = prev;
+            setPantry(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const recordPantryOutcome = useCallback(
-    async (id: string, outcome: WasteOutcome) => {
-      const target = pantry.find((item) => item.id === id);
-      if (!target) return;
+    (id: string, outcome: WasteOutcome) =>
+      enqueueMutation(async () => {
+        const prevPantry = pantryRef.current;
+        const prevLogs = wasteLogsRef.current;
+        const target = prevPantry.find((item) => item.id === id);
+        if (!target) return;
 
-      const normalizedKg = toApproximateKg(target.quantity, target.unit);
-      const log: WasteLogEntry = {
-        id: createId('log'),
-        itemName: target.name,
-        category: target.category,
-        quantity: target.quantity,
-        unit: target.unit,
-        normalizedKg,
-        outcome,
-        estimatedCo2eKg: estimateCo2eKg(normalizedKg, target.category),
-        date: toLocalDateString(),
-        source: 'user',
-        notes: outcome === 'saved' ? 'Logged as consumed from pantry' : 'Logged as discarded from pantry',
-        createdAt: new Date().toISOString(),
-      };
+        const { status } = classifyExpiry(
+          target.expiryDate,
+          preferencesRef.current.useSoonDaysThreshold
+        );
+        const rescuedFromExpiry =
+          outcome === 'saved' && (status === 'Use Soon' || status === 'Expiring Today');
 
-      const updatedPantry = pantry.filter((item) => item.id !== id);
-      const updatedLogs = [log, ...wasteLogs];
-      setPantry(updatedPantry);
-      setWasteLogs(updatedLogs);
-      await Promise.all([
-        storageService.savePantry(updatedPantry),
-        storageService.saveWasteLogs(updatedLogs),
-      ]);
-    },
-    [pantry, wasteLogs]
+        const normalizedKg = toApproximateKg(target.quantity, target.unit);
+        const log: WasteLogEntry = {
+          id: createId('log'),
+          itemName: target.name,
+          category: target.category,
+          quantity: target.quantity,
+          unit: target.unit,
+          normalizedKg,
+          outcome,
+          rescuedFromExpiry,
+          estimatedCo2eKg: estimateCo2eKg(normalizedKg, target.category),
+          date: toLocalDateString(),
+          source: 'user',
+          notes:
+            outcome === 'saved'
+              ? rescuedFromExpiry
+                ? 'Rescued from expiry before spoilage'
+                : 'Logged as consumed from pantry'
+              : 'Logged as discarded from pantry',
+          createdAt: new Date().toISOString(),
+        };
+
+        const updatedPantry = prevPantry.filter((item) => item.id !== id);
+        const updatedLogs = [log, ...prevLogs];
+        pantryRef.current = updatedPantry;
+        wasteLogsRef.current = updatedLogs;
+        setPantry(updatedPantry);
+        setWasteLogs(updatedLogs);
+
+        await persistWithRollback(
+          () =>
+            Promise.all([
+              storageService.savePantry(updatedPantry),
+              storageService.saveWasteLogs(updatedLogs),
+            ]).then(() => undefined),
+          () => {
+            pantryRef.current = prevPantry;
+            wasteLogsRef.current = prevLogs;
+            setPantry(prevPantry);
+            setWasteLogs(prevLogs);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const upsertMealPlan = useCallback(
-    async (entry: Omit<PlannedMealEntry, 'id'> & { id?: string }) => {
-      const next: PlannedMealEntry = {
-        ...entry,
-        id: entry.id ?? createId('meal'),
-      };
-      const exists = mealPlans.some((m) => m.id === next.id);
-      const updated = exists
-        ? mealPlans.map((m) => (m.id === next.id ? next : m))
-        : [...mealPlans, next];
-      setMealPlans(updated);
-      await storageService.saveMealPlans(updated);
-    },
-    [mealPlans]
+    (entry: Omit<PlannedMealEntry, 'id'> & { id?: string }) =>
+      enqueueMutation(async () => {
+        const next: PlannedMealEntry = {
+          ...entry,
+          id: entry.id ?? createId('meal'),
+        };
+        const prev = mealPlansRef.current;
+        const exists = prev.some((m) => m.id === next.id);
+        const updated = exists ? prev.map((m) => (m.id === next.id ? next : m)) : [...prev, next];
+        mealPlansRef.current = updated;
+        setMealPlans(updated);
+
+        await persistWithRollback(
+          () => storageService.saveMealPlans(updated),
+          () => {
+            mealPlansRef.current = prev;
+            setMealPlans(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const removeMealPlan = useCallback(
-    async (id: string) => {
-      const updated = mealPlans.filter((m) => m.id !== id);
-      setMealPlans(updated);
-      await storageService.saveMealPlans(updated);
-    },
-    [mealPlans]
+    (id: string) =>
+      enqueueMutation(async () => {
+        const prev = mealPlansRef.current;
+        const updated = prev.filter((m) => m.id !== id);
+        mealPlansRef.current = updated;
+        setMealPlans(updated);
+
+        await persistWithRollback(
+          () => storageService.saveMealPlans(updated),
+          () => {
+            mealPlansRef.current = prev;
+            setMealPlans(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const addShoppingItems = useCallback(
-    async (items: Array<Omit<ShoppingListItem, 'id' | 'createdAt'>>) => {
-      if (items.length === 0) return;
-      const now = new Date().toISOString();
-      const created: ShoppingListItem[] = items.map((item) => ({
-        ...item,
-        id: createId('shop'),
-        createdAt: now,
-      }));
-      const updated = [...created, ...shoppingList];
-      setShoppingList(updated);
-      await storageService.saveShoppingList(updated);
-    },
-    [shoppingList]
+    (items: Array<Omit<ShoppingListItem, 'id' | 'createdAt'>>) =>
+      enqueueMutation(async () => {
+        if (items.length === 0) return;
+        const now = new Date().toISOString();
+        const created: ShoppingListItem[] = items.map((item) => ({
+          ...item,
+          id: createId('shop'),
+          createdAt: now,
+        }));
+        const prev = shoppingListRef.current;
+        const updated = [...created, ...prev];
+        shoppingListRef.current = updated;
+        setShoppingList(updated);
+
+        await persistWithRollback(
+          () => storageService.saveShoppingList(updated),
+          () => {
+            shoppingListRef.current = prev;
+            setShoppingList(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const updateShoppingItem = useCallback(
-    async (id: string, patch: Partial<ShoppingListItem>) => {
-      const updated = shoppingList.map((item) =>
-        item.id === id ? { ...item, ...patch } : item
-      );
-      setShoppingList(updated);
-      await storageService.saveShoppingList(updated);
-    },
-    [shoppingList]
+    (id: string, patch: Partial<ShoppingListItem>) =>
+      enqueueMutation(async () => {
+        const prev = shoppingListRef.current;
+        const updated = prev.map((item) => (item.id === id ? { ...item, ...patch } : item));
+        shoppingListRef.current = updated;
+        setShoppingList(updated);
+
+        await persistWithRollback(
+          () => storageService.saveShoppingList(updated),
+          () => {
+            shoppingListRef.current = prev;
+            setShoppingList(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const removeShoppingItem = useCallback(
-    async (id: string) => {
-      const updated = shoppingList.filter((item) => item.id !== id);
-      setShoppingList(updated);
-      await storageService.saveShoppingList(updated);
-    },
-    [shoppingList]
+    (id: string) =>
+      enqueueMutation(async () => {
+        const prev = shoppingListRef.current;
+        const updated = prev.filter((item) => item.id !== id);
+        shoppingListRef.current = updated;
+        setShoppingList(updated);
+
+        await persistWithRollback(
+          () => storageService.saveShoppingList(updated),
+          () => {
+            shoppingListRef.current = prev;
+            setShoppingList(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
-  const clearPurchasedShoppingItems = useCallback(async () => {
-    const updated = shoppingList.filter((item) => !item.purchased);
-    setShoppingList(updated);
-    await storageService.saveShoppingList(updated);
-  }, [shoppingList]);
+  const clearPurchasedShoppingItems = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const prev = shoppingListRef.current;
+        const updated = prev.filter((item) => !item.purchased);
+        shoppingListRef.current = updated;
+        setShoppingList(updated);
+
+        await persistWithRollback(
+          () => storageService.saveShoppingList(updated),
+          () => {
+            shoppingListRef.current = prev;
+            setShoppingList(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
+  );
 
   const addWasteLog = useCallback(
-    async (input: {
+    (input: {
       itemName: string;
       category: IngredientCategory;
       quantity: number;
       unit: MeasurementUnit;
       outcome: WasteOutcome;
+      rescuedFromExpiry?: boolean;
       date?: string;
       notes?: string;
-    }) => {
-      const normalizedKg = toApproximateKg(input.quantity, input.unit);
-      const entry: WasteLogEntry = {
-        id: createId('log'),
-        itemName: input.itemName.trim(),
-        category: input.category,
-        quantity: input.quantity,
-        unit: input.unit,
-        normalizedKg,
-        outcome: input.outcome,
-        estimatedCo2eKg: estimateCo2eKg(normalizedKg, input.category),
-        date: input.date ?? toLocalDateString(),
-        source: 'user',
-        notes: input.notes?.trim() || undefined,
-        createdAt: new Date().toISOString(),
-      };
-      const updated = [entry, ...wasteLogs];
-      setWasteLogs(updated);
-      await storageService.saveWasteLogs(updated);
-    },
-    [wasteLogs]
+    }) =>
+      enqueueMutation(async () => {
+        const normalizedKg = toApproximateKg(input.quantity, input.unit);
+        const entry: WasteLogEntry = {
+          id: createId('log'),
+          itemName: input.itemName.trim(),
+          category: input.category,
+          quantity: input.quantity,
+          unit: input.unit,
+          normalizedKg,
+          outcome: input.outcome,
+          rescuedFromExpiry:
+            input.outcome === 'saved' ? Boolean(input.rescuedFromExpiry) : undefined,
+          estimatedCo2eKg: estimateCo2eKg(normalizedKg, input.category),
+          date: input.date ?? toLocalDateString(),
+          source: 'user',
+          notes: input.notes?.trim() || undefined,
+          createdAt: new Date().toISOString(),
+        };
+        const prev = wasteLogsRef.current;
+        const updated = [entry, ...prev];
+        wasteLogsRef.current = updated;
+        setWasteLogs(updated);
+
+        await persistWithRollback(
+          () => storageService.saveWasteLogs(updated),
+          () => {
+            wasteLogsRef.current = prev;
+            setWasteLogs(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
   const deleteWasteLog = useCallback(
-    async (id: string) => {
-      const updated = wasteLogs.filter((entry) => entry.id !== id);
-      setWasteLogs(updated);
-      await storageService.saveWasteLogs(updated);
-    },
-    [wasteLogs]
+    (id: string) =>
+      enqueueMutation(async () => {
+        const prev = wasteLogsRef.current;
+        const updated = prev.filter((entry) => entry.id !== id);
+        wasteLogsRef.current = updated;
+        setWasteLogs(updated);
+
+        await persistWithRollback(
+          () => storageService.saveWasteLogs(updated),
+          () => {
+            wasteLogsRef.current = prev;
+            setWasteLogs(prev);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
-  const updatePreferences = useCallback(
-    (patch: Partial<UserPreferences>) => {
-      const next = storageService.savePreferences({ ...preferences, ...patch });
-      setPreferences(next);
-    },
-    [preferences]
+  const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
+    const next = storageService.savePreferences({ ...preferencesRef.current, ...patch });
+    preferencesRef.current = next;
+    setPreferences(next);
+  }, []);
+
+  const loadSampleData = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const sample = buildSampleDataset();
+        const prevPantry = pantryRef.current;
+        const prevMeals = mealPlansRef.current;
+        const prevShop = shoppingListRef.current;
+        const prevLogs = wasteLogsRef.current;
+        const prevPrefs = preferencesRef.current;
+
+        const mergedPantry = [
+          ...prevPantry.filter((p) => !p.id.startsWith('sample_')),
+          ...sample.pantry,
+        ];
+        const mergedMeals = [
+          ...prevMeals.filter((m) => !m.id.startsWith('sample_')),
+          ...sample.mealPlans,
+        ];
+        const mergedShop = [
+          ...prevShop.filter((s) => !s.id.startsWith('sample_')),
+          ...sample.shoppingList,
+        ];
+        const mergedLogs = [
+          ...prevLogs.filter((w) => w.source !== 'sample'),
+          ...sample.wasteLogs,
+        ];
+
+        pantryRef.current = mergedPantry;
+        mealPlansRef.current = mergedMeals;
+        shoppingListRef.current = mergedShop;
+        wasteLogsRef.current = mergedLogs;
+        setPantry(mergedPantry);
+        setMealPlans(mergedMeals);
+        setShoppingList(mergedShop);
+        setWasteLogs(mergedLogs);
+
+        const nextPrefs = storageService.savePreferences({ ...prevPrefs, sampleDataLoaded: true });
+        preferencesRef.current = nextPrefs;
+        setPreferences(nextPrefs);
+
+        await persistWithRollback(
+          () =>
+            Promise.all([
+              storageService.savePantry(mergedPantry),
+              storageService.saveMealPlans(mergedMeals),
+              storageService.saveShoppingList(mergedShop),
+              storageService.saveWasteLogs(mergedLogs),
+            ]).then(() => undefined),
+          () => {
+            pantryRef.current = prevPantry;
+            mealPlansRef.current = prevMeals;
+            shoppingListRef.current = prevShop;
+            wasteLogsRef.current = prevLogs;
+            preferencesRef.current = storageService.savePreferences(prevPrefs);
+            setPantry(prevPantry);
+            setMealPlans(prevMeals);
+            setShoppingList(prevShop);
+            setWasteLogs(prevLogs);
+            setPreferences(prevPrefs);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
   );
 
-  const loadSampleData = useCallback(async () => {
-    const sample = buildSampleDataset();
-    const mergedPantry = [
-      ...pantry.filter((p) => !p.id.startsWith('sample_')),
-      ...sample.pantry,
-    ];
-    const mergedMeals = [
-      ...mealPlans.filter((m) => !m.id.startsWith('sample_')),
-      ...sample.mealPlans,
-    ];
-    const mergedShop = [
-      ...shoppingList.filter((s) => !s.id.startsWith('sample_')),
-      ...sample.shoppingList,
-    ];
-    const mergedLogs = [
-      ...wasteLogs.filter((w) => w.source !== 'sample'),
-      ...sample.wasteLogs,
-    ];
+  const clearSampleData = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const prevPantry = pantryRef.current;
+        const prevMeals = mealPlansRef.current;
+        const prevShop = shoppingListRef.current;
+        const prevLogs = wasteLogsRef.current;
+        const prevPrefs = preferencesRef.current;
 
-    setPantry(mergedPantry);
-    setMealPlans(mergedMeals);
-    setShoppingList(mergedShop);
-    setWasteLogs(mergedLogs);
+        const nextPantry = prevPantry.filter((p) => !p.id.startsWith('sample_'));
+        const nextMeals = prevMeals.filter((m) => !m.id.startsWith('sample_'));
+        const nextShop = prevShop.filter((s) => !s.id.startsWith('sample_'));
+        const nextLogs = prevLogs.filter((w) => w.source !== 'sample');
 
-    const nextPrefs = storageService.savePreferences({ ...preferences, sampleDataLoaded: true });
-    setPreferences(nextPrefs);
+        pantryRef.current = nextPantry;
+        mealPlansRef.current = nextMeals;
+        shoppingListRef.current = nextShop;
+        wasteLogsRef.current = nextLogs;
+        setPantry(nextPantry);
+        setMealPlans(nextMeals);
+        setShoppingList(nextShop);
+        setWasteLogs(nextLogs);
 
-    await Promise.all([
-      storageService.savePantry(mergedPantry),
-      storageService.saveMealPlans(mergedMeals),
-      storageService.saveShoppingList(mergedShop),
-      storageService.saveWasteLogs(mergedLogs),
-    ]);
-  }, [pantry, mealPlans, shoppingList, wasteLogs, preferences]);
+        const nextPrefs = storageService.savePreferences({
+          ...prevPrefs,
+          sampleDataLoaded: false,
+        });
+        preferencesRef.current = nextPrefs;
+        setPreferences(nextPrefs);
 
-  const clearSampleData = useCallback(async () => {
-    const nextPantry = pantry.filter((p) => !p.id.startsWith('sample_'));
-    const nextMeals = mealPlans.filter((m) => !m.id.startsWith('sample_'));
-    const nextShop = shoppingList.filter((s) => !s.id.startsWith('sample_'));
-    const nextLogs = wasteLogs.filter((w) => w.source !== 'sample');
+        await persistWithRollback(
+          () =>
+            Promise.all([
+              storageService.savePantry(nextPantry),
+              storageService.saveMealPlans(nextMeals),
+              storageService.saveShoppingList(nextShop),
+              storageService.saveWasteLogs(nextLogs),
+            ]).then(() => undefined),
+          () => {
+            pantryRef.current = prevPantry;
+            mealPlansRef.current = prevMeals;
+            shoppingListRef.current = prevShop;
+            wasteLogsRef.current = prevLogs;
+            preferencesRef.current = storageService.savePreferences(prevPrefs);
+            setPantry(prevPantry);
+            setMealPlans(prevMeals);
+            setShoppingList(prevShop);
+            setWasteLogs(prevLogs);
+            setPreferences(prevPrefs);
+          }
+        );
+      }),
+    [enqueueMutation, persistWithRollback]
+  );
 
-    setPantry(nextPantry);
-    setMealPlans(nextMeals);
-    setShoppingList(nextShop);
-    setWasteLogs(nextLogs);
-
-    const nextPrefs = storageService.savePreferences({ ...preferences, sampleDataLoaded: false });
-    setPreferences(nextPrefs);
-
-    await Promise.all([
-      storageService.savePantry(nextPantry),
-      storageService.saveMealPlans(nextMeals),
-      storageService.saveShoppingList(nextShop),
-      storageService.saveWasteLogs(nextLogs),
-    ]);
-  }, [pantry, mealPlans, shoppingList, wasteLogs, preferences]);
-
-  const exportAllData = useCallback(() => storageService.exportSnapshot(), []);
+  const exportAllData = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        const snapshot = await storageService.exportSnapshot();
+        return {
+          ...snapshot,
+          preferences: preferencesRef.current,
+        };
+      }),
+    [enqueueMutation]
+  );
 
   const importAllData = useCallback(
-    async (rawJson: string): Promise<{ ok: boolean; error?: string }> => {
-      const check = validateImportPayload(rawJson);
-      if (!check.valid || !check.payload) {
-        return { ok: false, error: check.error ?? 'Invalid backup file.' };
-      }
-      const snapshot = await storageService.importSnapshot(check.payload);
-      setPantry(snapshot.pantry);
-      setMealPlans(snapshot.mealPlans);
-      setShoppingList(snapshot.shoppingList);
-      setWasteLogs(snapshot.wasteLogs);
-      setPreferences(snapshot.preferences);
-      return { ok: true };
-    },
-    []
+    (rawJson: string): Promise<{ ok: boolean; error?: string }> =>
+      enqueueMutation(async () => {
+        const check = validateImportPayload(rawJson);
+        if (!check.valid || !check.payload) {
+          return { ok: false, error: check.error ?? 'Invalid backup file.' };
+        }
+        try {
+          const snapshot = await storageService.importSnapshot(check.payload);
+          pantryRef.current = snapshot.pantry;
+          mealPlansRef.current = snapshot.mealPlans;
+          shoppingListRef.current = snapshot.shoppingList;
+          wasteLogsRef.current = snapshot.wasteLogs;
+          preferencesRef.current = snapshot.preferences;
+
+          setPantry(snapshot.pantry);
+          setMealPlans(snapshot.mealPlans);
+          setShoppingList(snapshot.shoppingList);
+          setWasteLogs(snapshot.wasteLogs);
+          setPreferences(snapshot.preferences);
+          setStorageError(null);
+          return { ok: true };
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : 'Failed to write imported backup.';
+          setStorageError(message);
+          return { ok: false, error: message };
+        }
+      }),
+    [enqueueMutation]
   );
 
-  const resetAllData = useCallback(async () => {
-    await storageService.resetAll();
-    const nextPrefs = storageService.savePreferences({ ...preferences, sampleDataLoaded: false });
-    setPantry([]);
-    setMealPlans([]);
-    setShoppingList([]);
-    setWasteLogs([]);
-    setPreferences(nextPrefs);
-  }, [preferences]);
+  const resetAllData = useCallback(
+    () =>
+      enqueueMutation(async () => {
+        await storageService.resetAll();
+        const nextPrefs = storageService.savePreferences({
+          ...preferencesRef.current,
+          sampleDataLoaded: false,
+        });
+        pantryRef.current = [];
+        mealPlansRef.current = [];
+        shoppingListRef.current = [];
+        wasteLogsRef.current = [];
+        preferencesRef.current = nextPrefs;
+
+        setPantry([]);
+        setMealPlans([]);
+        setShoppingList([]);
+        setWasteLogs([]);
+        setPreferences(nextPrefs);
+        setStorageError(null);
+      }),
+    [enqueueMutation]
+  );
 
   const value = useMemo<AppDataContextValue>(
     () => ({
       loading,
       storageMode,
+      storageError,
+      clearStorageError,
       pantry,
       mealPlans,
       shoppingList,
       wasteLogs,
       preferences,
       addPantryItem,
+      addPantryItems,
       updatePantryItem,
       deletePantryItem,
       recordPantryOutcome,
@@ -353,12 +659,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [
       loading,
       storageMode,
+      storageError,
+      clearStorageError,
       pantry,
       mealPlans,
       shoppingList,
       wasteLogs,
       preferences,
       addPantryItem,
+      addPantryItems,
       updatePantryItem,
       deletePantryItem,
       recordPantryOutcome,

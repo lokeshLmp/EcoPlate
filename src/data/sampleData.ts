@@ -184,6 +184,7 @@ export function buildSampleDataset(): {
       quantity: 350,
       unit: 'g',
       outcome: 'saved',
+      rescuedFromExpiry: true,
       date: addDaysToDateString(today, -2),
       source: 'sample',
       notes: 'Cooked on expiry day',

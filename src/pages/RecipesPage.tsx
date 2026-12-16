@@ -21,6 +21,7 @@ const RecipesPage: React.FC = () => {
   const initialIngredient = searchParams.get('ingredient') ?? '';
 
   const {
+    loading,
     pantry,
     shoppingList,
     preferences,
@@ -34,7 +35,7 @@ const RecipesPage: React.FC = () => {
   const [difficultyFilter, setDifficultyFilter] = useState<RecipeDifficulty | 'ALL'>('ALL');
   const [dietaryFilter, setDietaryFilter] = useState<string>('ALL');
   const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>('ALL');
-  const [selectedMatch, setSelectedMatch] = useState<RecipeMatchResult | null>(null);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
 
   const enrichedPantry = useMemo(
     () => enrichPantryWithExpiry(pantry, preferences.useSoonDaysThreshold),
@@ -44,6 +45,11 @@ const RecipesPage: React.FC = () => {
   const allMatches = useMemo(
     () => matchRecipesToPantry(CURATED_RECIPES, enrichedPantry),
     [enrichedPantry]
+  );
+
+  const selectedMatch = useMemo(
+    () => allMatches.find((m) => m.recipe.id === selectedMatchId) ?? null,
+    [allMatches, selectedMatchId]
   );
 
   const dietaryOptions = useMemo(() => {
@@ -83,16 +89,25 @@ const RecipesPage: React.FC = () => {
     const existingKeys = new Set(
       shoppingList.filter((s) => !s.purchased).map((s) => normalizeIngredientName(s.name))
     );
-    const toAdd = match.missingIngredients
-      .filter((ing) => !existingKeys.has(normalizeIngredientName(ing.name)))
-      .map((ing) => ({
-        name: ing.name,
-        quantity: ing.quantity,
-        unit: ing.unit,
-        category: ing.category,
+    const toAdd = match.ingredientStatuses
+      .filter(
+        (status) =>
+          !status.ingredient.optional &&
+          (status.availability === 'missing' || status.availability === 'partial') &&
+          status.missingQuantity > 0 &&
+          !existingKeys.has(normalizeIngredientName(status.ingredient.name))
+      )
+      .map((status) => ({
+        name: status.ingredient.name,
+        quantity: status.missingQuantity,
+        unit: status.ingredient.unit,
+        category: status.ingredient.category,
         purchased: false,
         source: 'recipe' as const,
-        note: `For ${match.recipe.title}`,
+        note:
+          status.availability === 'partial'
+            ? `Remaining needed for ${match.recipe.title}`
+            : `For ${match.recipe.title}`,
       }));
 
     if (toAdd.length > 0) {
@@ -106,7 +121,7 @@ const RecipesPage: React.FC = () => {
       <PageHeader
         eyebrow="Recipe Intelligence & Substitutions"
         title="Cook With What You Have"
-        description="Recipes are ranked deterministically by your available pantry stock, prioritizing ingredients that expire soonest."
+        description="Recipes are ranked deterministically by your available pantry stock and quantity coverage, prioritizing ingredients that expire soonest."
         actions={
           <div className="inline-flex rounded-xl border border-forest/15 bg-white p-1 dark:border-white/10 dark:bg-[#17291F]">
             <button
@@ -135,7 +150,13 @@ const RecipesPage: React.FC = () => {
         }
       />
 
-      {activeTab === 'substitutions' ? (
+      {loading ? (
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label="Loading recipes">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-56 animate-pulse rounded-2xl bg-sand/70 dark:bg-white/5" />
+          ))}
+        </div>
+      ) : activeTab === 'substitutions' ? (
         <SubstitutionExplorer pantryItems={enrichedPantry} />
       ) : (
         <>
@@ -235,7 +256,11 @@ const RecipesPage: React.FC = () => {
           ) : (
             <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
               {filteredMatches.map((match) => (
-                <RecipeCard key={match.recipe.id} match={match} onSelect={setSelectedMatch} />
+                <RecipeCard
+                  key={match.recipe.id}
+                  match={match}
+                  onSelect={(m) => setSelectedMatchId(m.recipe.id)}
+                />
               ))}
             </div>
           )}
@@ -243,7 +268,7 @@ const RecipesPage: React.FC = () => {
           <RecipeDetailModal
             match={selectedMatch}
             pantryItems={enrichedPantry}
-            onClose={() => setSelectedMatch(null)}
+            onClose={() => setSelectedMatchId(null)}
             onAddMissingToShopping={handleAddMissingToShopping}
             onScheduleRecipe={upsertMealPlan}
           />

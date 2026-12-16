@@ -5,6 +5,7 @@ import { IngredientCategory, MeasurementUnit, ShoppingListItem } from '@/types';
 import { addDaysToDateString, toLocalDateString } from '@/utils/date';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Badge } from '@/components/common/Badge';
+import { DraftNumberInput } from '@/components/common/DraftNumberInput';
 
 interface ShoppingListPanelProps {
   items: ShoppingListItem[];
@@ -158,7 +159,7 @@ export const ShoppingListPanel: React.FC<ShoppingListPanelProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void onMovePurchasedToPantry(purchasedItems)}
+              onClick={() => void onMovePurchasedToPantry(purchasedItems).catch(() => undefined)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
             >
               <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -166,7 +167,7 @@ export const ShoppingListPanel: React.FC<ShoppingListPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void onClearPurchased()}
+              onClick={() => void onClearPurchased().catch(() => undefined)}
               className="rounded-xl border border-forest/20 bg-white px-3 py-1.5 text-xs font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
             >
               Clear Purchased
@@ -204,7 +205,7 @@ export const ShoppingListPanel: React.FC<ShoppingListPanelProps> = ({
                         role="checkbox"
                         aria-checked={item.purchased}
                         aria-label={`Mark ${item.name} as ${item.purchased ? 'unpurchased' : 'purchased'}`}
-                        onClick={() => void onUpdateItem(item.id, { purchased: !item.purchased })}
+                        onClick={() => void onUpdateItem(item.id, { purchased: !item.purchased }).catch(() => undefined)}
                         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
                           item.purchased
                             ? 'border-forest bg-forest text-cream dark:border-lime dark:bg-lime dark:text-forest-dark'
@@ -232,31 +233,26 @@ export const ShoppingListPanel: React.FC<ShoppingListPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-start gap-2">
                       <label htmlFor={`shop-qty-${item.id}`} className="sr-only">
                         Quantity for {item.name}
                       </label>
-                      <input
+                      <DraftNumberInput
                         id={`shop-qty-${item.id}`}
-                        type="number"
-                        min="0.01"
-                        step="any"
+                        ariaLabel={`Quantity for ${item.name}`}
                         value={item.quantity}
-                        onChange={(e) => {
-                          const next = Number(e.target.value);
-                          if (Number.isFinite(next) && next > 0) {
-                            void onUpdateItem(item.id, { quantity: next });
-                          }
-                        }}
+                        min={0.01}
+                        max={100000}
+                        onCommit={(nextQty) => void onUpdateItem(item.id, { quantity: nextQty }).catch(() => undefined)}
                         className="w-20 rounded-lg border border-forest/20 bg-cream/60 px-2 py-1 text-right font-mono text-xs text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
                       />
-                      <span className="w-10 font-mono text-xs text-forest-dark/70 dark:text-cream/70">
+                      <span className="w-10 pt-1.5 font-mono text-xs text-forest-dark/70 dark:text-cream/70">
                         {item.unit}
                       </span>
                       <button
                         type="button"
                         aria-label={`Remove ${item.name} from shopping list`}
-                        onClick={() => void onRemoveItem(item.id)}
+                        onClick={() => void onRemoveItem(item.id).catch(() => undefined)}
                         className="rounded-lg p-1.5 text-spoil/80 transition hover:bg-red-50 hover:text-spoil dark:hover:bg-red-950/50"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />

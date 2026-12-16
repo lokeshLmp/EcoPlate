@@ -14,12 +14,15 @@ import {
 export interface AppDataContextValue {
   loading: boolean;
   storageMode: 'indexeddb' | 'fallback';
+  storageError: string | null;
+  clearStorageError: () => void;
   pantry: PantryItem[];
   mealPlans: PlannedMealEntry[];
   shoppingList: ShoppingListItem[];
   wasteLogs: WasteLogEntry[];
   preferences: UserPreferences;
   addPantryItem: (item: Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  addPantryItems: (items: Array<Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>>) => Promise<void>;
   updatePantryItem: (id: string, patch: Partial<Omit<PantryItem, 'id' | 'createdAt'>>) => Promise<void>;
   deletePantryItem: (id: string) => Promise<void>;
   recordPantryOutcome: (id: string, outcome: WasteOutcome) => Promise<void>;
@@ -35,6 +38,7 @@ export interface AppDataContextValue {
     quantity: number;
     unit: MeasurementUnit;
     outcome: WasteOutcome;
+    rescuedFromExpiry?: boolean;
     date?: string;
     notes?: string;
   }) => Promise<void>;

@@ -8,7 +8,7 @@
       var base = '/EcoPlate/';
       var path = window.location.pathname;
       if (path.indexOf(base) === 0) {
-        var sub = path.slice(base.length).replace(/^\/+/, '');
+        var sub = path.slice(base.length).replace(/^\/+|\/+$/g, '');
         var target = base + (sub ? '#/' + sub : '');
         window.location.replace(target + window.location.search);
       } else {

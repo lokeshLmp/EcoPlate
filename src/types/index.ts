@@ -70,11 +70,24 @@ export interface Recipe {
   tips?: string;
 }
 
+export type IngredientAvailability = 'sufficient' | 'partial' | 'unverified-unit' | 'missing';
+
+export interface RecipeIngredientMatchStatus {
+  ingredient: RecipeIngredient;
+  availability: IngredientAvailability;
+  matchedPantryNames: string[];
+  availableInRecipeUnit?: number;
+  missingQuantity: number;
+  unverifiedPantryNote?: string;
+}
+
 export interface RecipeMatchResult {
   recipe: Recipe;
   matchPercentage: number;
   matchedIngredients: RecipeIngredient[];
+  partialIngredients: RecipeIngredient[];
   missingIngredients: RecipeIngredient[];
+  ingredientStatuses: RecipeIngredientMatchStatus[];
   expiringMatchedCount: number;
   canMakeNow: boolean;
 }
@@ -128,6 +141,7 @@ export interface WasteLogEntry {
   unit: MeasurementUnit;
   normalizedKg: number;
   outcome: WasteOutcome;
+  rescuedFromExpiry?: boolean;
   estimatedCo2eKg: number;
   date: string;
   source: 'user' | 'sample';

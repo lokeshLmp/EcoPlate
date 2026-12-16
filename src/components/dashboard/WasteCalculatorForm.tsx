@@ -13,6 +13,7 @@ interface WasteCalculatorFormProps {
     quantity: number;
     unit: MeasurementUnit;
     outcome: WasteOutcome;
+    rescuedFromExpiry?: boolean;
     date: string;
     notes?: string;
   }) => Promise<void>;
@@ -25,6 +26,7 @@ export const WasteCalculatorForm: React.FC<WasteCalculatorFormProps> = ({ onSubm
   const [quantity, setQuantity] = useState('250');
   const [unit, setUnit] = useState<MeasurementUnit>('g');
   const [outcome, setOutcome] = useState<WasteOutcome>('saved');
+  const [rescuedFromExpiry, setRescuedFromExpiry] = useState(true);
   const [date, setDate] = useState(() => toLocalDateString());
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export const WasteCalculatorForm: React.FC<WasteCalculatorFormProps> = ({ onSubm
       quantity: num,
       unit,
       outcome,
+      rescuedFromExpiry: outcome === 'saved' ? rescuedFromExpiry : false,
       date,
       notes: notes.trim() || undefined,
     });
@@ -193,6 +196,18 @@ export const WasteCalculatorForm: React.FC<WasteCalculatorFormProps> = ({ onSubm
             />
           </div>
         </div>
+
+        {outcome === 'saved' ? (
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-forest-dark dark:text-cream">
+            <input
+              type="checkbox"
+              checked={rescuedFromExpiry}
+              onChange={(e) => setRescuedFromExpiry(e.target.checked)}
+              className="h-4 w-4 rounded accent-forest"
+            />
+            Rescued near expiry (Use Soon / Expiring Today)
+          </label>
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cream/80 px-4 py-3 text-xs dark:bg-[#101C15]">
           <div className="flex flex-wrap gap-4">

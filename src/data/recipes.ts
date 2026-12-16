@@ -15,7 +15,7 @@ export const CURATED_RECIPES: Recipe[] = [
       { name: 'Eggs', normalizedKey: 'eggs', aliases: ['egg', 'free-range eggs'], quantity: 4, unit: 'pcs', category: 'Protein' },
       { name: 'Spinach', normalizedKey: 'spinach', aliases: ['fresh spinach', 'baby spinach'], quantity: 100, unit: 'g', category: 'Produce' },
       { name: 'Tomatoes', normalizedKey: 'tomatoes', aliases: ['tomato', 'roma tomatoes', 'cherry tomatoes'], quantity: 2, unit: 'pcs', category: 'Produce' },
-      { name: 'Olive Oil', normalizedKey: 'olive oil', aliases: ['oil', 'butter'], quantity: 1, unit: 'tbsp', category: 'Pantry' },
+      { name: 'Olive Oil', normalizedKey: 'olive oil', aliases: ['oil', 'cooking oil'], quantity: 1, unit: 'tbsp', category: 'Pantry' },
       { name: 'Garlic', normalizedKey: 'garlic', aliases: ['garlic clove'], quantity: 1, unit: 'pcs', category: 'Produce', optional: true },
     ],
     steps: [

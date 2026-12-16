@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Theme } from '@/types';
-import { loadPreferences, savePreferences } from '@/services/storage/preferencesStorage';
 import { ThemeContext } from '@/app/providers/themeContext';
+import { useAppData } from '@/hooks/useAppData';
 
 function getSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -11,7 +11,8 @@ function getSystemPrefersDark(): boolean {
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<Theme>(() => loadPreferences().theme);
+  const { preferences, updatePreferences } = useAppData();
+  const theme = preferences.theme;
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemPrefersDark());
 
   useEffect(() => {
@@ -34,11 +35,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [resolvedTheme]);
 
-  const setTheme = useCallback((nextTheme: Theme) => {
-    setThemeState(nextTheme);
-    const current = loadPreferences();
-    savePreferences({ ...current, theme: nextTheme });
-  }, []);
+  const setTheme = useCallback(
+    (nextTheme: Theme) => {
+      updatePreferences({ theme: nextTheme });
+    },
+    [updatePreferences]
+  );
 
   const toggleTheme = useCallback(() => {
     setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');

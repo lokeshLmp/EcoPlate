@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarPlus, CheckCircle2, CircleAlert, ShoppingBag } from 'lucide-react';
+import { CalendarPlus, CheckCircle2, CircleAlert, Clock, ShoppingBag } from 'lucide-react';
 import { MEAL_SLOTS, WEEKDAY_LABELS } from '@/constants';
 import { DayOfWeek, MealSlot, PantryItemWithExpiry, RecipeMatchResult } from '@/types';
 import { findSubstitutionsForIngredient } from '@/services/recipes/recipeMatcher';
@@ -35,9 +35,12 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   const [slot, setSlot] = useState<MealSlot>('Dinner');
   const [planNotice, setPlanNotice] = useState<string | null>(null);
 
-  const missingSubstitutions = useMemo(() => {
+  const missingOrPartialSubs = useMemo(() => {
     if (!match) return [];
-    return match.missingIngredients.map((ing) => ({
+    const needingHelp = match.ingredientStatuses
+      .filter((s) => !s.ingredient.optional && (s.availability === 'missing' || s.availability === 'partial'))
+      .map((s) => s.ingredient);
+    return needingHelp.map((ing) => ({
       ingredient: ing,
       entries: findSubstitutionsForIngredient(ing.normalizedKey, pantryItems),
     }));
@@ -45,15 +48,17 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
 
   if (!match) return null;
 
-  const { recipe, matchedIngredients, missingIngredients, matchPercentage } = match;
-  const matchedKeys = new Set(matchedIngredients.map((m) => m.normalizedKey));
+  const { recipe, ingredientStatuses, matchPercentage } = match;
+  const itemsToBuyCount = ingredientStatuses.filter(
+    (s) => !s.ingredient.optional && (s.availability === 'missing' || s.availability === 'partial')
+  ).length;
 
   const handleAddShopping = async () => {
     const addedCount = await onAddMissingToShopping(match);
     setShoppingNotice(
       addedCount > 0
-        ? `Added ${addedCount} missing ingredient(s) to your shopping list.`
-        : 'All missing ingredients are already on your shopping list.'
+        ? `Added ${addedCount} missing/short ingredient(s) to your shopping list.`
+        : 'All needed ingredients are already covered on your shopping list.'
     );
   };
 
@@ -102,18 +107,17 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           {recipe.description}
         </p>
 
-        {/* Ingredients */}
         <section>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-serif text-lg text-forest-dark dark:text-cream">Ingredients</h3>
-            {missingIngredients.length > 0 ? (
+            {itemsToBuyCount > 0 ? (
               <button
                 type="button"
                 onClick={() => void handleAddShopping()}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-forest px-3 py-1.5 text-xs font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
               >
                 <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
-                Add {missingIngredients.length} Missing to Shopping List
+                Add {itemsToBuyCount} Needed to Shopping List
               </button>
             ) : null}
           </div>
@@ -125,27 +129,40 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           ) : null}
 
           <ul className="mt-3 divide-y divide-forest/10 rounded-xl border border-forest/10 dark:divide-white/10 dark:border-white/10">
-            {recipe.ingredients.map((ing) => {
-              const inPantry = matchedKeys.has(ing.normalizedKey);
+            {ingredientStatuses.map((status) => {
+              const ing = status.ingredient;
+              const isSufficient = status.availability === 'sufficient';
+              const isPartial = status.availability === 'partial';
+              const isUnverified = status.availability === 'unverified-unit';
+
               return (
                 <li
                   key={`${ing.normalizedKey}-${ing.name}`}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm"
                 >
                   <div className="flex items-center gap-2.5">
-                    {inPantry ? (
+                    {isSufficient || isUnverified ? (
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    ) : isPartial ? (
+                      <Clock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                     ) : (
                       <CircleAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                     )}
-                    <span className="font-medium text-forest-dark dark:text-cream">
-                      {ing.name}
-                      {ing.optional ? (
-                        <span className="ml-1.5 text-xs font-normal text-forest-dark/55 dark:text-cream/55">
-                          (optional)
-                        </span>
+                    <div>
+                      <span className="font-medium text-forest-dark dark:text-cream">
+                        {ing.name}
+                        {ing.optional ? (
+                          <span className="ml-1.5 text-xs font-normal text-forest-dark/55 dark:text-cream/55">
+                            (optional)
+                          </span>
+                        ) : null}
+                      </span>
+                      {isUnverified && status.unverifiedPantryNote ? (
+                        <p className="text-[11px] text-forest-dark/65 dark:text-cream/65">
+                          Pantry has {status.unverifiedPantryNote} (different unit)
+                        </p>
                       ) : null}
-                    </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-3 text-xs">
                     <span className="font-mono text-forest-dark/75 dark:text-cream/75">
@@ -153,12 +170,22 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 font-medium ${
-                        inPantry
+                        isSufficient
                           ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
-                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                          : isUnverified
+                            ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                            : isPartial
+                              ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                              : 'bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200'
                       }`}
                     >
-                      {inPantry ? 'In Pantry' : 'Missing'}
+                      {isSufficient
+                        ? 'In Pantry'
+                        : isUnverified
+                          ? 'In Pantry (check unit)'
+                          : isPartial
+                            ? `Partial (${status.availableInRecipeUnit ?? 0}/${ing.quantity} ${ing.unit})`
+                            : 'Missing'}
                     </span>
                   </div>
                 </li>
@@ -167,14 +194,13 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           </ul>
         </section>
 
-        {/* Inline substitutions for missing ingredients */}
-        {missingSubstitutions.some((item) => item.entries.length > 0) ? (
+        {missingOrPartialSubs.some((item) => item.entries.length > 0) ? (
           <section className="rounded-2xl border border-forest/10 bg-cream/70 p-4 dark:border-white/10 dark:bg-[#101C15]/80">
             <h3 className="font-serif text-lg text-forest-dark dark:text-cream">
               Suggested Ingredient Substitutions
             </h3>
             <div className="mt-3 space-y-3">
-              {missingSubstitutions.map(({ ingredient, entries }) =>
+              {missingOrPartialSubs.map(({ ingredient, entries }) =>
                 entries.map((entry) => (
                   <div key={`${ingredient.name}-${entry.id}`} className="text-xs">
                     <p className="font-semibold text-forest dark:text-lime">
@@ -199,7 +225,6 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           </section>
         ) : null}
 
-        {/* Preparation steps */}
         <section>
           <h3 className="font-serif text-lg text-forest-dark dark:text-cream">Preparation</h3>
           <ol className="mt-3 space-y-2.5 text-sm leading-relaxed text-forest-dark/85 dark:text-cream/85">
@@ -219,7 +244,6 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           ) : null}
         </section>
 
-        {/* Quick schedule to this week's meal plan */}
         <section className="rounded-2xl border border-forest/15 bg-sand/40 p-4 dark:border-white/10 dark:bg-white/5">
           <h3 className="font-serif text-base text-forest-dark dark:text-cream">
             Schedule This Week
