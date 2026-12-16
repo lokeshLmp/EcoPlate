@@ -326,4 +326,127 @@ describe('Stabilization regression tests', () => {
     expect(loaded.pantry).toHaveLength(0);
     saveSpy.mockRestore();
   });
+
+  it('preserves early theme selection made before IndexedDB initialization resolves', async () => {
+    const user = userEvent.setup();
+    let resolveLoad!: (value: Awaited<ReturnType<typeof storageService.loadAll>>) => void;
+    const spy = vi.spyOn(storageService, 'loadAll').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        })
+    );
+
+    renderApp('/system');
+
+    const themeBtn = await screen.findByRole('button', { name: /Switch to dark theme/i });
+    await user.click(themeBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    resolveLoad({
+      pantry: [],
+      mealPlans: [],
+      shoppingList: [],
+      wasteLogs: [],
+      preferences: {
+        theme: 'system',
+        useSoonDaysThreshold: 3,
+        sampleDataLoaded: false,
+        defaultHouseholdServings: 2,
+      },
+      storageMode: 'indexeddb',
+    });
+
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+    });
+
+    const thresholdInput = await screen.findByLabelText(/Use Soon.*Window/i);
+    await user.clear(thresholdInput);
+    await user.type(thresholdInput, '6{Enter}');
+
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('ecoplate_preferences_v1') || '{}');
+      expect(saved.theme).toBe('dark');
+      expect(saved.useSoonDaysThreshold).toBe(6);
+    });
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('synchronizes dark and light imported theme preferences immediately and persists across reload', async () => {
+    const user = userEvent.setup();
+    const firstRender = renderApp('/system');
+
+    const darkBackup = JSON.stringify({
+      schemaVersion: STORAGE_SCHEMA_VERSION,
+      exportedAt: '2026-12-16T00:00:00Z',
+      app: 'EcoPlate',
+      preferences: {
+        theme: 'dark',
+        useSoonDaysThreshold: 4,
+        sampleDataLoaded: false,
+        defaultHouseholdServings: 3,
+      },
+      pantry: [],
+      mealPlans: [],
+      shoppingList: [],
+      wasteLogs: [],
+    });
+
+    const fileInputDark = await screen.findByLabelText(/Import EcoPlate JSON backup file/i);
+    await user.upload(
+      fileInputDark,
+      new File([darkBackup], 'dark-backup.json', { type: 'application/json' })
+    );
+
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+      expect(screen.getByText(/Backup imported and validated successfully/i)).toBeInTheDocument();
+    });
+
+    // Simulate page reload after dark import
+    firstRender.unmount();
+    const secondRender = renderApp('/system');
+    await screen.findByLabelText(/Import EcoPlate JSON backup file/i);
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+    });
+
+    // Import light theme backup and verify immediate switch + reload persistence
+    const lightBackup = JSON.stringify({
+      schemaVersion: STORAGE_SCHEMA_VERSION,
+      exportedAt: '2026-12-16T00:00:00Z',
+      app: 'EcoPlate',
+      preferences: {
+        theme: 'light',
+        useSoonDaysThreshold: 2,
+        sampleDataLoaded: false,
+        defaultHouseholdServings: 2,
+      },
+      pantry: [],
+      mealPlans: [],
+      shoppingList: [],
+      wasteLogs: [],
+    });
+
+    const fileInputLight = screen.getByLabelText(/Import EcoPlate JSON backup file/i);
+    await user.upload(
+      fileInputLight,
+      new File([lightBackup], 'light-backup.json', { type: 'application/json' })
+    );
+
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(false);
+    });
+
+    secondRender.unmount();
+    renderApp('/system');
+    await screen.findByLabelText(/Import EcoPlate JSON backup file/i);
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(false);
+      const saved = JSON.parse(window.localStorage.getItem('ecoplate_preferences_v1') || '{}');
+      expect(saved.theme).toBe('light');
+    });
+  });
 });

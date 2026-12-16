@@ -39,6 +39,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const loadPromiseRef = useRef<Promise<void> | null>(null);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const preferencesModifiedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -50,13 +51,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mealPlansRef.current = snapshot.mealPlans;
         shoppingListRef.current = snapshot.shoppingList;
         wasteLogsRef.current = snapshot.wasteLogs;
+        setPantry(snapshot.pantry);
+        setMealPlans(snapshot.mealPlans);
+        setShoppingList(snapshot.shoppingList);
+        setWasteLogs(snapshot.wasteLogs);
+        if (!preferencesModifiedRef.current) {
           preferencesRef.current = snapshot.preferences;
-
-          setPantry(snapshot.pantry);
-          setMealPlans(snapshot.mealPlans);
-          setShoppingList(snapshot.shoppingList);
-          setWasteLogs(snapshot.wasteLogs);
           setPreferences(snapshot.preferences);
+        }
         setStorageMode(snapshot.storageMode);
       })
       .catch((err) => {
@@ -432,6 +434,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
+    preferencesModifiedRef.current = true;
     const next = storageService.savePreferences({ ...preferencesRef.current, ...patch });
     preferencesRef.current = next;
     setPreferences(next);
@@ -473,6 +476,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setShoppingList(mergedShop);
         setWasteLogs(mergedLogs);
 
+        preferencesModifiedRef.current = true;
         const nextPrefs = storageService.savePreferences({ ...prevPrefs, sampleDataLoaded: true });
         preferencesRef.current = nextPrefs;
         setPreferences(nextPrefs);
@@ -582,6 +586,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           mealPlansRef.current = snapshot.mealPlans;
           shoppingListRef.current = snapshot.shoppingList;
           wasteLogsRef.current = snapshot.wasteLogs;
+          preferencesModifiedRef.current = true;
           preferencesRef.current = snapshot.preferences;
 
           setPantry(snapshot.pantry);
@@ -613,6 +618,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mealPlansRef.current = [];
         shoppingListRef.current = [];
         wasteLogsRef.current = [];
+        preferencesModifiedRef.current = true;
         preferencesRef.current = nextPrefs;
 
         setPantry([]);

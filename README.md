@@ -42,7 +42,7 @@ Screenshots can be captured from the live GitHub Pages deployment or local `npm 
 ## 5. Technology Stack
 
 - **UI & Routing**: React 19, TypeScript 5.8 (`strict: true`), React Router (`HashRouter`)
-- **Build & Styling**: Vite 6 (`base: '/EcoPlate/'`), Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React icons
+- **Build, Styling & Motion**: Vite 6 (`base: '/EcoPlate/'`), Tailwind CSS v4 (`@tailwindcss/vite`), Motion (`motion/react`), Lucide React icons
 - **Charts**: Recharts 3
 - **Storage**: Browser IndexedDB (`ecoplate_db`) + `localStorage` preferences with fallback & schema validation
 - **Testing & Linting**: Vitest, React Testing Library, `fake-indexeddb`, ESLint 10, `typescript-eslint`
