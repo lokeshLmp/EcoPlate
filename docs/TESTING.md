@@ -1,0 +1,25 @@
+# Testing & Verification Strategy
+
+## Automated Test Suite (`Vitest` + `React Testing Library` + `fake-indexeddb`)
+
+Run all tests with:
+
+```bash
+npm test
+```
+
+### Coverage Scope
+
+- `src/__tests__/expiryService.test.ts`: Calendar day difference, `Expired` / `Expiring Today` / `Use Soon` / `Fresh` classification, invalid dates, sorting, and summary counts.
+- `src/__tests__/validationAndUnits.test.ts`: Empty/oversized names, negative/zero quantities, invalid calendar dates, expiry-before-purchase rejection, weight/volume conversions, and incompatible unit handling.
+- `src/__tests__/recipeMatcher.test.ts`: Ingredient alias matching, exclusion of expired pantry items, expiring-item prioritization, and pantry-aware substitution matching.
+- `src/__tests__/shoppingGenerator.test.ts`: Skipping items covered by pantry stock, subtracting partial compatible quantities, avoiding duplicate active shopping items.
+- `src/__tests__/analyticsService.test.ts`: Empty dashboard state, saved vs. discarded totals, diversion rate calculation, 7-day trend series, and sample vs. user log separation.
+- `src/__tests__/storageAndMigration.test.ts`: IndexedDB persistence round-trips, legacy `zp_pantry` migration, corrupted `localStorage` recovery, and backup import validation.
+- `src/__tests__/appRoutingAndPages.test.tsx`: Route rendering (`/`, `/pantry`, `/recipes`, `/seasonal`, `*` 404 fallback), interactive form validation, recipe modal inspection, and regional disclosure verification.
+
+## Static & Build Checks
+
+- `npm run typecheck`: Strict TypeScript (`tsc --noEmit`).
+- `npm run lint`: ESLint 10 with `typescript-eslint`, `react-hooks`, and `react-refresh` (0 errors, 0 warnings).
+- `npm run build`: Production Vite build (`dist/`) verified against `/EcoPlate/` base paths.
