@@ -50,13 +50,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mealPlansRef.current = snapshot.mealPlans;
         shoppingListRef.current = snapshot.shoppingList;
         wasteLogsRef.current = snapshot.wasteLogs;
-        preferencesRef.current = snapshot.preferences;
+          preferencesRef.current = snapshot.preferences;
 
-        setPantry(snapshot.pantry);
-        setMealPlans(snapshot.mealPlans);
-        setShoppingList(snapshot.shoppingList);
-        setWasteLogs(snapshot.wasteLogs);
-        setPreferences(snapshot.preferences);
+          setPantry(snapshot.pantry);
+          setMealPlans(snapshot.mealPlans);
+          setShoppingList(snapshot.shoppingList);
+          setWasteLogs(snapshot.wasteLogs);
+          setPreferences(snapshot.preferences);
         setStorageMode(snapshot.storageMode);
       })
       .catch((err) => {

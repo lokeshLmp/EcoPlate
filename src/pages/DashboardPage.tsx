@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useReducedMotion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -26,6 +27,12 @@ import { formatQuantity } from '@/utils/units';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Badge } from '@/components/common/Badge';
 import { EmptyState } from '@/components/common/EmptyState';
+import {
+  AnimatedMetric,
+  RevealSection,
+  StaggerGrid,
+  StaggerItem,
+} from '@/components/common/MotionPrimitives';
 import { WasteCalculatorForm } from '@/components/dashboard/WasteCalculatorForm';
 
 type TrendRange = '7d' | '30d' | 'monthly';
@@ -42,6 +49,7 @@ const DashboardPage: React.FC = () => {
     clearSampleData,
   } = useAppData();
   const { resolvedTheme } = useTheme();
+  const prefersReduced = useReducedMotion();
   const [trendRange, setTrendRange] = useState<TrendRange>('7d');
 
   const enrichedPantry = useMemo(
@@ -82,7 +90,6 @@ const DashboardPage: React.FC = () => {
     fontSize: '12px',
   };
 
-  // KPI cards prioritize the user's own recorded metrics so sample data is never presented as user achievement
   const displayStats = summary.userOnly;
 
   return (
@@ -96,7 +103,7 @@ const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => void clearSampleData().catch(() => undefined)}
-              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 active:scale-[0.98] dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
             >
               Clear Sample Data
             </button>
@@ -104,7 +111,7 @@ const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => void loadSampleData().catch(() => undefined)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-forest/20 bg-white px-4 py-2 text-xs font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-forest/20 bg-white px-4 py-2 text-xs font-semibold text-forest-dark transition hover:bg-sand active:scale-[0.98] dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
             >
               <Sprout className="h-4 w-4" aria-hidden="true" />
               Load Sample Data
@@ -142,56 +149,66 @@ const DashboardPage: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <div className="rounded-2xl border border-forest/15 bg-white p-5 dark:border-white/10 dark:bg-[#17291F]">
-              <p className="text-xs text-forest-dark/65 dark:text-cream/65">Ingredients Managed</p>
-              <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
-                {summary.managedCount}
-              </p>
-              <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
-                {summary.expiringSoonOrTodayCount} expiring soon/today
-              </p>
-            </div>
+          <StaggerGrid className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <StaggerItem>
+              <div className="h-full rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/25 dark:border-white/10 dark:bg-[#17291F]">
+                <p className="text-xs text-forest-dark/65 dark:text-cream/65">Ingredients Managed</p>
+                <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
+                  <AnimatedMetric value={summary.managedCount} />
+                </p>
+                <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
+                  {summary.expiringSoonOrTodayCount} expiring soon/today
+                </p>
+              </div>
+            </StaggerItem>
 
-            <div className="rounded-2xl border border-forest/15 bg-white p-5 dark:border-white/10 dark:bg-[#17291F]">
-              <p className="text-xs text-forest-dark/65 dark:text-cream/65">
-                Your Recorded Food Saved
-              </p>
-              <p className="mt-1 font-serif text-3xl text-emerald-700 dark:text-lime">
-                {displayStats.savedKg} kg
-              </p>
-              <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
-                {displayStats.rescuedFromExpiryCount} rescued from expiry (
-                {displayStats.rescuedFromExpiryKg} kg) • {displayStats.ordinarySavedCount} routine
-              </p>
-            </div>
+            <StaggerItem>
+              <div className="h-full rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/25 dark:border-white/10 dark:bg-[#17291F]">
+                <p className="text-xs text-forest-dark/65 dark:text-cream/65">
+                  Your Recorded Food Saved
+                </p>
+                <p className="mt-1 font-serif text-3xl text-emerald-700 dark:text-lime">
+                  <AnimatedMetric value={displayStats.savedKg} decimals={2} suffix=" kg" />
+                </p>
+                <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
+                  {displayStats.rescuedFromExpiryCount} rescued from expiry (
+                  {displayStats.rescuedFromExpiryKg} kg) • {displayStats.ordinarySavedCount} routine
+                </p>
+              </div>
+            </StaggerItem>
 
-            <div className="rounded-2xl border border-forest/15 bg-white p-5 dark:border-white/10 dark:bg-[#17291F]">
-              <p className="text-xs text-forest-dark/65 dark:text-cream/65">
-                Your Est. CO2e Avoided
-              </p>
-              <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
-                {displayStats.estimatedCo2eAvoidedKg} kg
-              </p>
-              <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
-                Category-average estimate
-              </p>
-            </div>
+            <StaggerItem>
+              <div className="h-full rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/25 dark:border-white/10 dark:bg-[#17291F]">
+                <p className="text-xs text-forest-dark/65 dark:text-cream/65">
+                  Your Est. CO2e Avoided
+                </p>
+                <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
+                  <AnimatedMetric value={displayStats.estimatedCo2eAvoidedKg} decimals={2} suffix=" kg" />
+                </p>
+                <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
+                  Category-average estimate
+                </p>
+              </div>
+            </StaggerItem>
 
-            <div className="rounded-2xl border border-forest/15 bg-white p-5 dark:border-white/10 dark:bg-[#17291F]">
-              <p className="text-xs text-forest-dark/65 dark:text-cream/65">Your Diversion Rate</p>
-              <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
-                {displayStats.diversionRatePercent !== null
-                  ? `${displayStats.diversionRatePercent}%`
-                  : '—'}
-              </p>
-              <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
-                {displayStats.discardedKg} kg discarded ({displayStats.discardedCount})
-              </p>
-            </div>
-          </div>
+            <StaggerItem>
+              <div className="h-full rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/25 dark:border-white/10 dark:bg-[#17291F]">
+                <p className="text-xs text-forest-dark/65 dark:text-cream/65">Your Diversion Rate</p>
+                <p className="mt-1 font-serif text-3xl text-forest-dark dark:text-cream">
+                  {displayStats.diversionRatePercent !== null ? (
+                    <AnimatedMetric value={displayStats.diversionRatePercent} suffix="%" />
+                  ) : (
+                    '—'
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-forest-dark/65 dark:text-cream/65">
+                  {displayStats.discardedKg} kg discarded ({displayStats.discardedCount})
+                </p>
+              </div>
+            </StaggerItem>
+          </StaggerGrid>
 
-          <div className="mb-8 grid gap-6 lg:grid-cols-12">
+          <RevealSection className="mb-8 grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-8">
               <WasteCalculatorForm onSubmit={addWasteLog} />
             </div>
@@ -218,7 +235,7 @@ const DashboardPage: React.FC = () => {
                 View full emission factors &amp; assumptions
               </Link>
             </aside>
-          </div>
+          </RevealSection>
 
           {wasteLogs.length === 0 ? (
             <EmptyState
@@ -227,9 +244,9 @@ const DashboardPage: React.FC = () => {
               description="Use the Food Waste Calculator above or mark ingredients as Used / Discarded from your Pantry to build real trend charts."
             />
           ) : (
-            <div className="space-y-8">
+            <RevealSection className="space-y-8">
               <div className="grid gap-6 lg:grid-cols-2">
-                <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
+                <section className="rounded-2xl border border-forest/15 bg-white p-6 shadow-xs dark:border-white/10 dark:bg-[#17291F]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-serif text-xl text-forest-dark dark:text-cream">
                       {trendRange === '7d'
@@ -269,11 +286,7 @@ const DashboardPage: React.FC = () => {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={trendChartData}>
                         <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                        <XAxis
-                          dataKey="label"
-                          stroke={axisColor}
-                          fontSize={11}
-                        />
+                        <XAxis dataKey="label" stroke={axisColor} fontSize={11} />
                         <YAxis stroke={axisColor} fontSize={11} unit=" kg" />
                         <Tooltip contentStyle={tooltipStyle} />
                         <Legend />
@@ -282,19 +295,21 @@ const DashboardPage: React.FC = () => {
                           name="Saved (kg)"
                           fill="#1E4D35"
                           radius={[4, 4, 0, 0]}
+                          isAnimationActive={!prefersReduced}
                         />
                         <Bar
                           dataKey="discardedKg"
                           name="Discarded (kg)"
                           fill="#DC2626"
                           radius={[4, 4, 0, 0]}
+                          isAnimationActive={!prefersReduced}
                         />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
+                <section className="rounded-2xl border border-forest/15 bg-white p-6 shadow-xs dark:border-white/10 dark:bg-[#17291F]">
                   <h3 className="font-serif text-xl text-forest-dark dark:text-cream">
                     Category Breakdown (kg)
                   </h3>
@@ -311,12 +326,14 @@ const DashboardPage: React.FC = () => {
                           name="Saved (kg)"
                           fill="#6D9B14"
                           radius={[4, 4, 0, 0]}
+                          isAnimationActive={!prefersReduced}
                         />
                         <Bar
                           dataKey="discardedKg"
                           name="Discarded (kg)"
                           fill="#D97706"
                           radius={[4, 4, 0, 0]}
+                          isAnimationActive={!prefersReduced}
                         />
                       </BarChart>
                     </ResponsiveContainer>
@@ -324,7 +341,7 @@ const DashboardPage: React.FC = () => {
                 </section>
               </div>
 
-              <section className="rounded-2xl border border-forest/15 bg-white p-6 dark:border-white/10 dark:bg-[#17291F]">
+              <section className="rounded-2xl border border-forest/15 bg-white p-6 shadow-xs dark:border-white/10 dark:bg-[#17291F]">
                 <h3 className="font-serif text-xl text-forest-dark dark:text-cream">
                   Food-Saving History ({wasteLogs.length})
                 </h3>
@@ -344,7 +361,7 @@ const DashboardPage: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-forest/10 dark:divide-white/10">
                       {wasteLogs.map((log) => (
-                        <tr key={log.id}>
+                        <tr key={log.id} className="transition-colors hover:bg-cream/50 dark:hover:bg-white/5">
                           <td className="py-3 pr-4 font-mono text-xs">
                             {formatDisplayDate(log.date)}
                           </td>
@@ -376,7 +393,7 @@ const DashboardPage: React.FC = () => {
                               type="button"
                               aria-label={`Delete log entry for ${log.itemName}`}
                               onClick={() => void deleteWasteLog(log.id).catch(() => undefined)}
-                              className="rounded-lg p-1.5 text-spoil/80 transition hover:bg-red-50 hover:text-spoil dark:hover:bg-red-950/50"
+                              className="rounded-lg p-1.5 text-spoil/80 transition hover:bg-red-50 hover:text-spoil active:scale-95 dark:hover:bg-red-950/50"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -387,7 +404,7 @@ const DashboardPage: React.FC = () => {
                   </table>
                 </div>
               </section>
-            </div>
+            </RevealSection>
           )}
         </>
       )}

@@ -23,7 +23,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
   onRecordOutcome,
   onTogglePriority,
 }) => (
-  <article className="flex flex-col justify-between rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/30 dark:border-white/10 dark:bg-[#17291F] dark:hover:border-lime/30">
+  <article className="flex flex-col justify-between rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-forest/30 hover:shadow-md dark:border-white/10 dark:bg-[#17291F] dark:hover:border-lime/30">
     <div>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -36,7 +36,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
               onClick={() => onTogglePriority(item)}
               aria-label={item.isPriority ? `Unpin ${item.name} priority` : `Prioritize ${item.name}`}
               title={item.isPriority ? 'Pinned as priority' : 'Pin to prioritize'}
-              className={`rounded-lg p-1 transition ${
+              className={`rounded-lg p-1 transition-transform duration-150 hover:scale-110 active:scale-95 ${
                 item.isPriority
                   ? 'text-amber-500'
                   : 'text-forest-dark/30 hover:text-amber-500 dark:text-cream/30'
@@ -85,7 +85,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
       <button
         type="button"
         onClick={() => onRecordOutcome(item.id, 'saved')}
-        className="inline-flex items-center gap-1 rounded-lg bg-sprout px-2.5 py-1.5 text-xs font-semibold text-forest-dark transition hover:bg-leaf dark:bg-forest/60 dark:text-lime dark:hover:bg-forest"
+        className="inline-flex items-center gap-1 rounded-lg bg-sprout px-2.5 py-1.5 text-xs font-semibold text-forest-dark transition hover:bg-leaf active:scale-[0.97] dark:bg-forest/60 dark:text-lime dark:hover:bg-forest"
       >
         <Check className="h-3.5 w-3.5" aria-hidden="true" />
         Used
@@ -94,7 +94,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
       <button
         type="button"
         onClick={() => onRecordOutcome(item.id, 'discarded')}
-        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-200 dark:hover:bg-red-900/50"
+        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-100 active:scale-[0.97] dark:bg-red-950/50 dark:text-red-200 dark:hover:bg-red-900/50"
       >
         <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
         Discarded
@@ -102,7 +102,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
 
       <Link
         to={`/recipes?ingredient=${encodeURIComponent(item.name)}`}
-        className="inline-flex items-center gap-1 rounded-lg border border-forest/15 px-2.5 py-1.5 text-xs font-medium text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
+        className="inline-flex items-center gap-1 rounded-lg border border-forest/15 px-2.5 py-1.5 text-xs font-medium text-forest-dark transition hover:bg-sand active:scale-[0.97] dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
       >
         <ChefHat className="h-3.5 w-3.5" aria-hidden="true" />
         Recipes
@@ -113,7 +113,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
           type="button"
           onClick={() => onEdit(item)}
           aria-label={`Edit ${item.name}`}
-          className="rounded-lg p-1.5 text-forest-dark/70 transition hover:bg-sand hover:text-forest-dark dark:text-cream/70 dark:hover:bg-white/10 dark:hover:text-cream"
+          className="rounded-lg p-1.5 text-forest-dark/70 transition hover:bg-sand hover:text-forest-dark active:scale-95 dark:text-cream/70 dark:hover:bg-white/10 dark:hover:text-cream"
         >
           <Pencil className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -121,7 +121,7 @@ export const PantryItemCard: React.FC<PantryItemCardProps> = ({
           type="button"
           onClick={() => onDelete(item)}
           aria-label={`Delete ${item.name}`}
-          className="rounded-lg p-1.5 text-spoil/80 transition hover:bg-red-50 hover:text-spoil dark:hover:bg-red-950/50"
+          className="rounded-lg p-1.5 text-spoil/80 transition hover:bg-red-50 hover:text-spoil active:scale-95 dark:hover:bg-red-950/50"
         >
           <Trash2 className="h-4 w-4" aria-hidden="true" />
         </button>

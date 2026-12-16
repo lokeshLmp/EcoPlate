@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -84,44 +85,56 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [open]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-2xl border border-forest/15 bg-white p-6 shadow-xl outline-none dark:border-white/10 dark:bg-[#17291F]`}
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-forest/10 pb-4 dark:border-white/10">
-          <div>
-            <h2 id={titleId} className="font-serif text-2xl text-forest-dark dark:text-cream">
-              {title}
-            </h2>
-            {subtitle ? (
-              <p className="mt-1 text-sm text-forest-dark/70 dark:text-cream/70">{subtitle}</p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="rounded-lg p-2 text-forest-dark/70 transition hover:bg-sand hover:text-forest-dark dark:text-cream/70 dark:hover:bg-white/10 dark:hover:text-cream"
+    <AnimatePresence>
+      {open ? (
+        <motion.div
+          key="modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            key="modal-panel"
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            tabIndex={-1}
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-2xl border border-forest/15 bg-white p-6 shadow-2xl outline-none dark:border-white/10 dark:bg-[#17291F]`}
           >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="mt-5">{children}</div>
-      </div>
-    </div>
+            <div className="flex items-start justify-between gap-4 border-b border-forest/10 pb-4 dark:border-white/10">
+              <div>
+                <h2 id={titleId} className="font-serif text-2xl text-forest-dark dark:text-cream">
+                  {title}
+                </h2>
+                {subtitle ? (
+                  <p className="mt-1 text-sm text-forest-dark/70 dark:text-cream/70">{subtitle}</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close dialog"
+                className="rounded-lg p-2 text-forest-dark/70 transition hover:bg-sand hover:text-forest-dark active:scale-95 dark:text-cream/70 dark:hover:bg-white/10 dark:hover:text-cream"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-5">{children}</div>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 };

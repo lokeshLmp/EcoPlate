@@ -20,7 +20,13 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({ match, onSelect }) => {
   const totalTime = recipe.prepMinutes + recipe.cookMinutes;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-forest/15 bg-white p-5 shadow-xs transition hover:border-forest/35 dark:border-white/10 dark:bg-[#17291F] dark:hover:border-lime/35">
+    <article
+      className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md dark:bg-[#17291F] ${
+        canMakeNow
+          ? 'border-emerald-300/80 hover:border-emerald-500 dark:border-emerald-700/60 dark:hover:border-lime/50'
+          : 'border-forest/15 hover:border-forest/35 dark:border-white/10 dark:hover:border-lime/35'
+      }`}
+    >
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Badge variant={canMakeNow ? 'fresh' : matchPercentage >= 60 ? 'accent' : 'neutral'}>
@@ -34,7 +40,9 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({ match, onSelect }) => {
           ) : null}
         </div>
 
-        <h3 className="mt-3 font-serif text-xl text-forest-dark dark:text-cream">{recipe.title}</h3>
+        <h3 className="mt-3 font-serif text-xl text-forest-dark transition-colors group-hover:text-forest dark:text-cream dark:group-hover:text-lime">
+          {recipe.title}
+        </h3>
         <p className="mt-1.5 text-sm leading-relaxed text-forest-dark/75 dark:text-cream/75">
           {recipe.description}
         </p>
@@ -92,7 +100,7 @@ export const RecipeCard: React.FC<RecipeCardProps> = ({ match, onSelect }) => {
         <button
           type="button"
           onClick={() => onSelect(match)}
-          className="mt-3 w-full rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
+          className="mt-3 w-full rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-cream transition-all duration-150 hover:bg-forest-mid active:scale-[0.98] dark:bg-lime dark:text-forest-dark"
         >
           View Recipe &amp; Substitutes
         </button>

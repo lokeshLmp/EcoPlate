@@ -30,6 +30,7 @@
   body {
     font-family: var(--font-sans);
     overflow-x: hidden;
+    transition: background-color 280ms ease, color 280ms ease;
   }
 
   :focus-visible {
@@ -38,9 +39,65 @@
   }
 }
 
+@keyframes ecoFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes ecoGradientShift {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.04);
+  }
+}
+
+.eco-hero-ambient {
+  background:
+    radial-gradient(60% 55% at 18% 15%, rgba(168, 213, 186, 0.28) 0%, transparent 70%),
+    radial-gradient(45% 45% at 85% 20%, rgba(163, 217, 41, 0.14) 0%, transparent 70%);
+}
+
+.dark .eco-hero-ambient {
+  background:
+    radial-gradient(60% 55% at 18% 15%, rgba(42, 96, 65, 0.36) 0%, transparent 72%),
+    radial-gradient(45% 45% at 85% 20%, rgba(163, 217, 41, 0.1) 0%, transparent 70%);
+}
+
+.eco-ambient-pulse {
+  animation: ecoGradientShift 10s ease-in-out infinite;
+}
+
+.eco-mote {
+  animation: ecoFloatSlow 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.eco-mote-delay-1 {
+  animation-delay: 1.8s;
+  animation-duration: 8.5s;
+}
+
+.eco-mote-delay-2 {
+  animation-delay: 3.4s;
+  animation-duration: 9.5s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .eco-mote,
+  .eco-ambient-pulse {
+    animation: none !important;
   }
 
   *,

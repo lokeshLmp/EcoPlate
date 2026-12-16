@@ -61,10 +61,10 @@ export const ExpirySummaryBar: React.FC<ExpirySummaryBarProps> = ({
             type="button"
             onClick={() => onSelectFilter(card.key)}
             aria-pressed={isActive}
-            className={`rounded-2xl border p-4 text-left transition ${card.tone} ${
+            className={`rounded-2xl border p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.98] ${card.tone} ${
               isActive
                 ? 'ring-2 ring-forest ring-offset-2 ring-offset-cream dark:ring-lime dark:ring-offset-[#101C15]'
-                : 'hover:opacity-90'
+                : ''
             }`}
           >
             <p className="text-xs font-medium opacity-80">{card.label}</p>
