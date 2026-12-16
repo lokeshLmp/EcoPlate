@@ -2,23 +2,23 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { ThemeProvider } from '@/app/providers/ThemeProvider';
 import { AppDataProvider } from '@/app/providers/AppDataProvider';
+import { ThemeProvider } from '@/app/providers/ThemeProvider';
 import { AppShell } from '@/components/layout/AppShell';
 import { AppRoutes } from '@/app/routes/AppRoutes';
 import { storageService } from '@/services/storage/ecoPlateDb';
 
 function renderAtRoute(route: string) {
   return render(
-    <ThemeProvider>
-      <AppDataProvider>
+    <AppDataProvider>
+      <ThemeProvider>
         <MemoryRouter initialEntries={[route]}>
           <AppShell>
             <AppRoutes />
           </AppShell>
         </MemoryRouter>
-      </AppDataProvider>
-    </ThemeProvider>
+      </ThemeProvider>
+    </AppDataProvider>
   );
 }
 

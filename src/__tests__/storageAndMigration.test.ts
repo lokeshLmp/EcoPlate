@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { storageService } from '@/services/storage/ecoPlateDb';
+import { replaceStoreItems, storageService } from '@/services/storage/ecoPlateDb';
 import { validateImportPayload } from '@/services/storage/dataTransfer';
 import { loadPreferences } from '@/services/storage/preferencesStorage';
 import { PantryItem } from '@/types';
 
-describe('storageService and migrations', () => {
+describe('storageService, abort handling, and migrations', () => {
   beforeEach(async () => {
     window.localStorage.clear();
     await storageService.resetAll();
@@ -27,6 +27,29 @@ describe('storageService and migrations', () => {
     const snapshot = await storageService.loadAll();
     expect(snapshot.pantry).toHaveLength(1);
     expect(snapshot.pantry[0]?.name).toBe('Oats');
+  });
+
+  it('rejects cleanly instead of hanging when an IndexedDB transaction aborts', async () => {
+    const fakeStore = { clear: () => {}, put: () => {} };
+    const fakeTx: {
+      objectStore: () => typeof fakeStore;
+      oncomplete: (() => void) | null;
+      onerror: (() => void) | null;
+      onabort: (() => void) | null;
+      error: Error | null;
+    } = {
+      objectStore: () => fakeStore,
+      oncomplete: null,
+      onerror: null,
+      onabort: null,
+      error: new DOMException('Quota exceeded', 'QuotaExceededError'),
+    };
+    const fakeDb = { transaction: () => fakeTx } as unknown as IDBDatabase;
+
+    const promise = replaceStoreItems(fakeDb, 'pantry', []);
+    fakeTx.onabort?.();
+
+    await expect(promise).rejects.toThrow(/quota exceeded/i);
   });
 
   it('migrates legacy ZeroPoint pantry items without data loss', async () => {

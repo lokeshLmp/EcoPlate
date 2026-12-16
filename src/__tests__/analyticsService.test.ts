@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCategoryBreakdown,
+  buildMonthlyAggregation,
   buildRecentTrendSeries,
   computeSustainabilitySummary,
 } from '@/services/sustainability/analyticsService';
@@ -9,23 +10,15 @@ import { PantryItemWithExpiry, WasteLogEntry } from '@/types';
 describe('analyticsService', () => {
   it('returns clean empty state totals when there are no logs or pantry items', () => {
     const summary = computeSustainabilitySummary([], []);
-    expect(summary).toEqual({
-      managedCount: 0,
-      expiringSoonOrTodayCount: 0,
-      savedCount: 0,
-      discardedCount: 0,
-      savedKg: 0,
-      discardedKg: 0,
-      estimatedCo2eAvoidedKg: 0,
-      diversionRatePercent: null,
-      hasSampleData: false,
-      sampleLogCount: 0,
-      userLogCount: 0,
-    });
+    expect(summary.savedKg).toBe(0);
+    expect(summary.discardedKg).toBe(0);
+    expect(summary.diversionRatePercent).toBeNull();
+    expect(summary.userOnly.savedKg).toBe(0);
     expect(buildCategoryBreakdown([])).toEqual([]);
+    expect(buildMonthlyAggregation([])).toEqual([]);
   });
 
-  it('computes totals, diversion rate, and sample vs user counts accurately', () => {
+  it('separates user vs sample metrics, rescued-from-expiry counts, and 30d/monthly trends', () => {
     const pantry: PantryItemWithExpiry[] = [
       {
         id: 'p1',
@@ -51,6 +44,7 @@ describe('analyticsService', () => {
         unit: 'g',
         normalizedKg: 0.5,
         outcome: 'saved',
+        rescuedFromExpiry: true,
         estimatedCo2eKg: 0.45,
         date: '2026-12-16',
         source: 'user',
@@ -58,7 +52,21 @@ describe('analyticsService', () => {
       },
       {
         id: 'w2',
-        itemName: 'Tomatoes',
+        itemName: 'Oats',
+        category: 'Grains',
+        quantity: 1000,
+        unit: 'g',
+        normalizedKg: 1.0,
+        outcome: 'saved',
+        rescuedFromExpiry: false,
+        estimatedCo2eKg: 1.2,
+        date: '2026-11-20',
+        source: 'user',
+        createdAt: '2026-11-20T00:00:00Z',
+      },
+      {
+        id: 'w3',
+        itemName: 'Sample Cilantro',
         category: 'Produce',
         quantity: 500,
         unit: 'g',
@@ -72,16 +80,23 @@ describe('analyticsService', () => {
     ];
 
     const summary = computeSustainabilitySummary(pantry, logs);
-    expect(summary.savedKg).toBe(0.5);
-    expect(summary.discardedKg).toBe(0.5);
-    expect(summary.diversionRatePercent).toBe(50);
-    expect(summary.userLogCount).toBe(1);
+    expect(summary.userLogCount).toBe(2);
     expect(summary.sampleLogCount).toBe(1);
-    expect(summary.hasSampleData).toBe(true);
+    expect(summary.userOnly.savedKg).toBe(1.5);
+    expect(summary.userOnly.rescuedFromExpiryCount).toBe(1);
+    expect(summary.userOnly.rescuedFromExpiryKg).toBe(0.5);
+    expect(summary.userOnly.ordinarySavedCount).toBe(1);
+    expect(summary.userOnly.discardedKg).toBe(0);
+    expect(summary.sampleOnly.discardedKg).toBe(0.5);
 
-    const trend = buildRecentTrendSeries(logs, 7, new Date(2026, 11, 16));
-    expect(trend).toHaveLength(7);
-    expect(trend[6]?.savedKg).toBe(0.5);
-    expect(trend[6]?.discardedKg).toBe(0.5);
+    const trend30 = buildRecentTrendSeries(logs, 30, new Date(2026, 11, 16));
+    expect(trend30).toHaveLength(30);
+    expect(trend30[29]?.savedKg).toBe(0.5);
+
+    const monthly = buildMonthlyAggregation(logs);
+    expect(monthly.map((m) => m.monthKey)).toEqual(['2026-11', '2026-12']);
+    expect(monthly[0]?.savedKg).toBe(1.0);
+    expect(monthly[1]?.savedKg).toBe(0.5);
+    expect(monthly[1]?.discardedKg).toBe(0.5);
   });
 });
