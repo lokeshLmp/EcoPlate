@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>EcoPlate — Redirecting</title>
+  <script>
+    (function () {
+      var base = '/EcoPlate/';
+      var path = window.location.pathname;
+      if (path.indexOf(base) === 0) {
+        var sub = path.slice(base.length).replace(/^\/+/, '');
+        var target = base + (sub ? '#/' + sub : '');
+        window.location.replace(target + window.location.search);
+      } else {
+        window.location.replace(base);
+      }
+    })();
+  </script>
+</head>
+<body>
+  <p>Redirecting to EcoPlate...</p>
+</body>
+</html>
