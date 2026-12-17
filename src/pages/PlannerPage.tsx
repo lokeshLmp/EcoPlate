@@ -23,6 +23,7 @@ import { ShoppingListPanel } from '@/components/planner/ShoppingListPanel';
 import { WeekNavigationHeader } from '@/components/planner/WeekNavigationHeader';
 import { SevenDaySelector } from '@/components/planner/SevenDaySelector';
 import { DailyScheduleView } from '@/components/planner/DailyScheduleView';
+import { WeeklySummaryCard } from '@/components/planner/WeeklySummaryCard';
 import { RecipeDetailModal } from '@/components/recipes/RecipeDetailModal';
 
 const PlannerPage: React.FC = () => {
@@ -81,6 +82,11 @@ const PlannerPage: React.FC = () => {
   const weekMeals = useMemo(
     () => mealPlans.filter((m) => m.weekStartDate === weekStartDate),
     [mealPlans, weekStartDate]
+  );
+
+  const shoppingPreview = useMemo(
+    () => generateShoppingListFromMeals(weekMeals, CURATED_RECIPES, enrichedPantry, shoppingList),
+    [weekMeals, enrichedPantry, shoppingList]
   );
 
   const dayMetaList = useMemo(
@@ -189,7 +195,7 @@ const PlannerPage: React.FC = () => {
   const isCurrentWeek = weekStartDate === getWeekStartDate();
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
       <PageHeader
         eyebrow="Meal Planning & Smart Shopping"
         title="Weekly Meal Planner"
@@ -274,32 +280,49 @@ const PlannerPage: React.FC = () => {
             onSelectDay={setSelectedDayIndex}
           />
 
-          <DailyScheduleView
-            selectedDay={selectedDayMeta}
-            dayMeals={selectedDayMeals}
-            recipeMatchesById={recipeMatchesById}
-            onAddMeal={(slot) =>
-              setModalState({
-                open: true,
-                dayIndex: selectedDayIndex,
-                slot,
-                editingEntry: null,
-              })
-            }
-            onEditMeal={(entry) =>
-              setModalState({
-                open: true,
-                dayIndex: entry.dayIndex,
-                slot: entry.slot,
-                editingEntry: entry,
-              })
-            }
-            onRemoveMeal={(id) => void removeMealPlan(id)}
-            onUpdateServings={(entry, nextServings) =>
-              void handleUpdateServings(entry, nextServings)
-            }
-            onViewRecipe={(match) => setViewingRecipeId(match.recipe.id)}
-          />
+          <div className="grid gap-6 xl:grid-cols-12 xl:items-start">
+            <div className="xl:col-span-8">
+              <DailyScheduleView
+                selectedDay={selectedDayMeta}
+                dayMeals={selectedDayMeals}
+                recipeMatchesById={recipeMatchesById}
+                onAddMeal={(slot) =>
+                  setModalState({
+                    open: true,
+                    dayIndex: selectedDayIndex,
+                    slot,
+                    editingEntry: null,
+                  })
+                }
+                onEditMeal={(entry) =>
+                  setModalState({
+                    open: true,
+                    dayIndex: entry.dayIndex,
+                    slot: entry.slot,
+                    editingEntry: entry,
+                  })
+                }
+                onRemoveMeal={(id) => void removeMealPlan(id)}
+                onUpdateServings={(entry, nextServings) =>
+                  void handleUpdateServings(entry, nextServings)
+                }
+                onViewRecipe={(match) => setViewingRecipeId(match.recipe.id)}
+              />
+            </div>
+
+            <div className="xl:col-span-4 xl:sticky xl:top-24">
+              <WeeklySummaryCard
+                days={dayMetaList}
+                weekMeals={weekMeals}
+                selectedDayIndex={selectedDayIndex}
+                shoppingPreview={shoppingPreview}
+                unpurchasedShoppingCount={unpurchasedCount}
+                onSelectDay={setSelectedDayIndex}
+                onGenerateShopping={() => void handleGenerateShopping()}
+                onOpenShoppingTab={() => setActiveView('shopping')}
+              />
+            </div>
+          </div>
         </div>
       )}
 
