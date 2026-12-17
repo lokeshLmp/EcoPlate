@@ -22,3 +22,7 @@ Vite's `manualChunks` configuration isolates `react`, `recharts` (`charts`), and
 2. `storageService` reads from IndexedDB (`ecoplate_db`, version `1`) across four entity object stores (`pantry`, `mealPlans`, `shoppingList`, `wasteLogs`) and a `meta` store, falling back to `localStorage` if IndexedDB is unavailable.
 3. Legacy `zp_pantry` and `zp_settings` keys from earlier versions are migrated non-destructively once if present.
 4. All user mutations update React state and write back explicitly to IndexedDB, preventing mount-time overwrite races.
+## Voice Input & Weekly Scheduling
+
+- **Browser-Native Speech Dictation**: `src/hooks/useSpeechRecognition.ts` wraps `window.SpeechRecognition` / `webkitSpeechRecognition` with lifecycle cleanup and permission/error state tracking, paired with `src/utils/voiceIngredientParser.ts` for conservative, non-destructive extraction of supported units.
+- **Day-Focused Weekly Planner**: `PlannerPage` coordinates `WeekNavigationHeader`, `SevenDaySelector`, `DailyScheduleView`, and `WeeklySummaryCard` over persisted `mealPlans` without duplicating recipe matching or shopping subtraction rules.
