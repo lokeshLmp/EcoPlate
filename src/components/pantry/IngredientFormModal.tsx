@@ -3,7 +3,9 @@ import { INGREDIENT_CATEGORIES, MEASUREMENT_UNITS } from '@/constants';
 import { IngredientCategory, MeasurementUnit, PantryItem } from '@/types';
 import { addDaysToDateString, toLocalDateString } from '@/utils/date';
 import { validatePantryInput } from '@/utils/validation';
+import { useSpeechRecognition } from '@/hooks/useSpeechRecognition';
 import { Modal } from '@/components/common/Modal';
+import { VoiceIngredientInput } from '@/components/pantry/VoiceIngredientInput';
 
 interface IngredientFormModalProps {
   open: boolean;
@@ -43,6 +45,12 @@ const IngredientFormBody: React.FC<{
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
+  const speech = useSpeechRecognition({
+    onFinalTranscript: (transcript) => {
+      setName((prev) => (prev.trim().length > 0 ? prev : transcript));
+    },
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericQty = Number(quantity);
@@ -80,24 +88,19 @@ const IngredientFormBody: React.FC<{
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-      <div>
-        <label
-          htmlFor={`${formId}-name`}
-          className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
-        >
-          Ingredient Name
-        </label>
-        <input
-          id={`${formId}-name`}
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Fresh Spinach, Whole Milk, Rolled Oats"
-          className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
-          required
-        />
-        {errors.name ? <p className="mt-1 text-xs text-spoil">{errors.name}</p> : null}
-      </div>
+      <VoiceIngredientInput
+        inputId={`${formId}-name`}
+        label="Ingredient Name"
+        value={name}
+        onChange={setName}
+        error={errors.name}
+        speechStatus={speech.status}
+        isSpeechSupported={speech.isSupported}
+        interimTranscript={speech.interimTranscript}
+        speechError={speech.errorMessage}
+        onStartVoice={speech.startListening}
+        onStopVoice={speech.stopListening}
+      />
 
       <div className="grid gap-4 sm:grid-cols-3">
         <div>
