@@ -5,8 +5,11 @@ import { CURATED_RECIPES } from '@/data/recipes';
 import { useAppData } from '@/hooks/useAppData';
 import { enrichPantryWithExpiry } from '@/services/inventory/expiryService';
 import { matchRecipesToPantry } from '@/services/recipes/recipeMatcher';
-import { generateShoppingListFromMeals } from '@/services/planner/shoppingGenerator';
-import { DayOfWeek, MealSlot, PlannedMealEntry, ShoppingListItem } from '@/types';
+import {
+  generateShoppingListFromMeals,
+  getMissingShoppingItemsForRecipe,
+} from '@/services/planner/shoppingGenerator';
+import { DayOfWeek, MealSlot, PlannedMealEntry, RecipeMatchResult, ShoppingListItem } from '@/types';
 import {
   addDaysToDateString,
   getDayCalendarInfo,
@@ -20,6 +23,7 @@ import { ShoppingListPanel } from '@/components/planner/ShoppingListPanel';
 import { WeekNavigationHeader } from '@/components/planner/WeekNavigationHeader';
 import { SevenDaySelector } from '@/components/planner/SevenDaySelector';
 import { DailyScheduleView } from '@/components/planner/DailyScheduleView';
+import { RecipeDetailModal } from '@/components/recipes/RecipeDetailModal';
 
 const PlannerPage: React.FC = () => {
   const {
@@ -40,6 +44,7 @@ const PlannerPage: React.FC = () => {
   const [weekStartDate, setWeekStartDate] = useState(() => getWeekStartDate());
   const [selectedDayIndex, setSelectedDayIndex] = useState<DayOfWeek>(() => getDayOfWeekIndex());
   const [activeView, setActiveView] = useState<'planner' | 'shopping'>('planner');
+  const [viewingRecipeId, setViewingRecipeId] = useState<string | null>(null);
   const [modalState, setModalState] = useState<{
     open: boolean;
     dayIndex: DayOfWeek;
@@ -63,14 +68,23 @@ const PlannerPage: React.FC = () => {
     [enrichedPantry]
   );
 
+  const recipeMatchesById = useMemo(
+    () => new Map(recipeMatches.map((m) => [m.recipe.id, m])),
+    [recipeMatches]
+  );
+
+  const viewingRecipeMatch = useMemo(
+    () => (viewingRecipeId ? recipeMatchesById.get(viewingRecipeId) ?? null : null),
+    [viewingRecipeId, recipeMatchesById]
+  );
+
   const weekMeals = useMemo(
     () => mealPlans.filter((m) => m.weekStartDate === weekStartDate),
     [mealPlans, weekStartDate]
   );
 
   const dayMetaList = useMemo(
-    () =>
-      WEEKDAY_LABELS.map((_, idx) => getDayCalendarInfo(weekStartDate, idx as DayOfWeek)),
+    () => WEEKDAY_LABELS.map((_, idx) => getDayCalendarInfo(weekStartDate, idx as DayOfWeek)),
     [weekStartDate]
   );
 
@@ -99,6 +113,27 @@ const PlannerPage: React.FC = () => {
   const handleJumpToToday = () => {
     setWeekStartDate(getWeekStartDate());
     setSelectedDayIndex(getDayOfWeekIndex());
+  };
+
+  const handleUpdateServings = async (entry: PlannedMealEntry, nextServings: number) => {
+    await upsertMealPlan({
+      id: entry.id,
+      weekStartDate: entry.weekStartDate,
+      dayIndex: entry.dayIndex,
+      slot: entry.slot,
+      recipeId: entry.recipeId,
+      customTitle: entry.customTitle,
+      servings: nextServings,
+      notes: entry.notes,
+    });
+  };
+
+  const handleAddMissingFromRecipeModal = async (match: RecipeMatchResult): Promise<number> => {
+    const toAdd = getMissingShoppingItemsForRecipe(match, shoppingList);
+    if (toAdd.length > 0) {
+      await addShoppingItems(toAdd);
+    }
+    return toAdd.length;
   };
 
   const handleGenerateShopping = async () => {
@@ -242,6 +277,7 @@ const PlannerPage: React.FC = () => {
           <DailyScheduleView
             selectedDay={selectedDayMeta}
             dayMeals={selectedDayMeals}
+            recipeMatchesById={recipeMatchesById}
             onAddMeal={(slot) =>
               setModalState({
                 open: true,
@@ -258,6 +294,11 @@ const PlannerPage: React.FC = () => {
                 editingEntry: entry,
               })
             }
+            onRemoveMeal={(id) => void removeMealPlan(id)}
+            onUpdateServings={(entry, nextServings) =>
+              void handleUpdateServings(entry, nextServings)
+            }
+            onViewRecipe={(match) => setViewingRecipeId(match.recipe.id)}
           />
         </div>
       )}
@@ -273,6 +314,14 @@ const PlannerPage: React.FC = () => {
         onClose={() => setModalState((prev) => ({ ...prev, open: false, editingEntry: null }))}
         onSave={upsertMealPlan}
         onDelete={removeMealPlan}
+      />
+
+      <RecipeDetailModal
+        match={viewingRecipeMatch}
+        pantryItems={enrichedPantry}
+        onClose={() => setViewingRecipeId(null)}
+        onAddMissingToShopping={handleAddMissingFromRecipeModal}
+        onScheduleRecipe={upsertMealPlan}
       />
     </div>
   );
