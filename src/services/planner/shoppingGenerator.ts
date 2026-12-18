@@ -4,6 +4,7 @@ import {
   PantryItemWithExpiry,
   PlannedMealEntry,
   Recipe,
+  RecipeMatchResult,
   ShoppingListItem,
 } from '@/types';
 import { doesPantryItemMatchIngredient } from '@/services/recipes/recipeMatcher';
@@ -131,4 +132,32 @@ export function generateShoppingListFromMeals(
     skippedBecauseInPantry,
     skippedBecauseAlreadyListed,
   };
+}
+export function getMissingShoppingItemsForRecipe(
+  match: RecipeMatchResult,
+  existingShoppingList: ShoppingListItem[]
+): Array<Omit<ShoppingListItem, 'id' | 'createdAt'>> {
+  const existingKeys = new Set(
+    existingShoppingList.filter((s) => !s.purchased).map((s) => normalizeIngredientName(s.name))
+  );
+  return match.ingredientStatuses
+    .filter(
+      (status) =>
+        !status.ingredient.optional &&
+        (status.availability === 'missing' || status.availability === 'partial') &&
+        status.missingQuantity > 0 &&
+        !existingKeys.has(normalizeIngredientName(status.ingredient.name))
+    )
+    .map((status) => ({
+      name: status.ingredient.name,
+      quantity: status.missingQuantity,
+      unit: status.ingredient.unit,
+      category: status.ingredient.category,
+      purchased: false,
+      source: 'recipe' as const,
+      note:
+        status.availability === 'partial'
+          ? `Remaining needed for ${match.recipe.title}`
+          : `For ${match.recipe.title}`,
+    }));
 }

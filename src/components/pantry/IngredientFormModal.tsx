@@ -1,9 +1,13 @@
 import React, { useId, useState } from 'react';
+import { CheckCircle2, RotateCcw, Sparkles } from 'lucide-react';
 import { INGREDIENT_CATEGORIES, MEASUREMENT_UNITS } from '@/constants';
 import { IngredientCategory, MeasurementUnit, PantryItem } from '@/types';
 import { addDaysToDateString, toLocalDateString } from '@/utils/date';
 import { validatePantryInput } from '@/utils/validation';
+import { ParsedVoiceIngredient, parseVoiceIngredientTranscript } from '@/utils/voiceIngredientParser';
+import { useSpeechRecognition } from '@/hooks/useSpeechRecognition';
 import { Modal } from '@/components/common/Modal';
+import { VoiceIngredientInput } from '@/components/pantry/VoiceIngredientInput';
 
 interface IngredientFormModalProps {
   open: boolean;
@@ -28,6 +32,7 @@ const IngredientFormBody: React.FC<{
 }> = ({ editingItem, onClose, onSubmit }) => {
   const formId = useId();
   const today = toLocalDateString();
+
   const [name, setName] = useState(() => editingItem?.name ?? '');
   const [quantity, setQuantity] = useState(() => (editingItem ? String(editingItem.quantity) : '1'));
   const [unit, setUnit] = useState<MeasurementUnit>(() => editingItem?.unit ?? 'pcs');
@@ -40,8 +45,58 @@ const IngredientFormBody: React.FC<{
   );
   const [notes, setNotes] = useState(() => editingItem?.notes ?? '');
   const [isPriority, setIsPriority] = useState(() => Boolean(editingItem?.isPriority));
+
+  // Track whether fields were manually edited so voice never silently overwrites user data
+  const [nameTouched, setNameTouched] = useState(() => Boolean(editingItem));
+  const [quantityTouched, setQuantityTouched] = useState(() => Boolean(editingItem));
+  const [unitTouched, setUnitTouched] = useState(() => Boolean(editingItem));
+  const [voiceFeedback, setVoiceFeedback] = useState<{
+    parsed: ParsedVoiceIngredient;
+    appliedAutomatically: boolean;
+  } | null>(null);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+
+  const applyParsedVoice = (parsed: ParsedVoiceIngredient, forceReplace = false) => {
+    const canAutoSetName = forceReplace || (!nameTouched && name.trim().length === 0);
+    const canAutoSetQty = forceReplace || (canAutoSetName && !quantityTouched);
+    const canAutoSetUnit = forceReplace || (canAutoSetName && !unitTouched);
+
+    if (canAutoSetName && parsed.ingredientName) {
+      setName(parsed.ingredientName);
+    }
+    if (canAutoSetQty && parsed.detectedQuantity !== undefined) {
+      setQuantity(String(parsed.detectedQuantity));
+    }
+    if (canAutoSetUnit && parsed.detectedUnit !== undefined) {
+      setUnit(parsed.detectedUnit);
+    }
+
+    setVoiceFeedback({
+      parsed,
+      appliedAutomatically: canAutoSetName,
+    });
+  };
+
+  const speech = useSpeechRecognition({
+    onFinalTranscript: (transcript) => {
+      const parsed = parseVoiceIngredientTranscript(transcript);
+      applyParsedVoice(parsed, false);
+    },
+  });
+
+  const handleRevertVoice = () => {
+    if (!voiceFeedback) return;
+    setName('');
+    setQuantity(editingItem ? String(editingItem.quantity) : '1');
+    setUnit(editingItem?.unit ?? 'pcs');
+    setNameTouched(Boolean(editingItem));
+    setQuantityTouched(Boolean(editingItem));
+    setUnitTouched(Boolean(editingItem));
+    setVoiceFeedback(null);
+    speech.reset();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,6 +115,7 @@ const IngredientFormBody: React.FC<{
       return;
     }
 
+    setErrors({});
     setSubmitting(true);
     try {
       await onSubmit({
@@ -79,27 +135,84 @@ const IngredientFormBody: React.FC<{
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-      <div>
-        <label
-          htmlFor={`${formId}-name`}
-          className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
-        >
-          Ingredient Name
-        </label>
-        <input
-          id={`${formId}-name`}
-          type="text"
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      {/* 1. Ingredient Name with Voice Input */}
+      <section className="space-y-2.5">
+        <VoiceIngredientInput
+          inputId={`${formId}-name`}
+          label="Ingredient Name"
           value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Fresh Spinach, Whole Milk, Rolled Oats"
-          className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
-          required
+          onChange={(next) => {
+            setName(next);
+            setNameTouched(next.trim().length > 0);
+            if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
+          }}
+          error={errors.name || undefined}
+          speechStatus={speech.status}
+          isSpeechSupported={speech.isSupported}
+          interimTranscript={speech.interimTranscript}
+          speechError={speech.errorMessage}
+          onStartVoice={speech.startListening}
+          onStopVoice={speech.stopListening}
         />
-        {errors.name ? <p className="mt-1 text-xs text-spoil">{errors.name}</p> : null}
-      </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+        {voiceFeedback ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-forest/15 bg-sprout/45 px-3.5 py-2.5 text-xs text-forest-dark dark:border-lime/25 dark:bg-forest/40 dark:text-cream"
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-forest dark:text-lime" aria-hidden="true" />
+              <div>
+                <p className="font-medium">
+                  Heard: &ldquo;{voiceFeedback.parsed.rawTranscript}&rdquo;
+                </p>
+                <p className="mt-0.5 text-[11px] text-forest-dark/75 dark:text-cream/75">
+                  {voiceFeedback.appliedAutomatically
+                    ? voiceFeedback.parsed.detectedQuantity !== undefined &&
+                      voiceFeedback.parsed.detectedUnit
+                      ? `Populated "${voiceFeedback.parsed.ingredientName}" (${voiceFeedback.parsed.detectedQuantity} ${voiceFeedback.parsed.detectedUnit}). Review before adding.`
+                      : `Populated "${voiceFeedback.parsed.ingredientName}". Review or edit details below.`
+                    : 'Existing input values were preserved. Apply transcript values only if you want to replace them.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!voiceFeedback.appliedAutomatically ? (
+                <button
+                  type="button"
+                  onClick={() => applyParsedVoice(voiceFeedback.parsed, true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-forest px-2.5 py-1 text-[11px] font-semibold text-cream transition hover:bg-forest-mid dark:bg-lime dark:text-forest-dark"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  Apply Transcript
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setName(voiceFeedback.parsed.rawTranscript)}
+                  className="rounded-lg border border-forest/20 bg-white px-2 py-1 text-[11px] font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
+                >
+                  Use Raw Text
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRevertVoice}
+                aria-label="Clear voice transcript"
+                className="inline-flex items-center gap-1 rounded-lg border border-forest/20 bg-white px-2 py-1 text-[11px] font-semibold text-forest-dark transition hover:bg-sand dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                Clear
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {/* 2. Quantity, Unit & Category */}
+      <section className="grid gap-4 rounded-xl border border-forest/10 bg-cream/40 p-4 sm:grid-cols-3 dark:border-white/10 dark:bg-[#101C15]/50">
         <div>
           <label
             htmlFor={`${formId}-qty`}
@@ -113,11 +226,20 @@ const IngredientFormBody: React.FC<{
             min="0.01"
             step="any"
             value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
+            aria-invalid={Boolean(errors.quantity)}
+            onChange={(e) => {
+              setQuantity(e.target.value);
+              setQuantityTouched(true);
+              if (errors.quantity) setErrors((prev) => ({ ...prev, quantity: '' }));
+            }}
+            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-white px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
             required
           />
-          {errors.quantity ? <p className="mt-1 text-xs text-spoil">{errors.quantity}</p> : null}
+          {errors.quantity ? (
+            <p role="alert" className="mt-1 text-xs text-spoil">
+              {errors.quantity}
+            </p>
+          ) : null}
         </div>
 
         <div>
@@ -130,8 +252,11 @@ const IngredientFormBody: React.FC<{
           <select
             id={`${formId}-unit`}
             value={unit}
-            onChange={(e) => setUnit(e.target.value as MeasurementUnit)}
-            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
+            onChange={(e) => {
+              setUnit(e.target.value as MeasurementUnit);
+              setUnitTouched(true);
+            }}
+            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-white px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
           >
             {MEASUREMENT_UNITS.map((u) => (
               <option key={u} value={u}>
@@ -152,7 +277,7 @@ const IngredientFormBody: React.FC<{
             id={`${formId}-category`}
             value={category}
             onChange={(e) => setCategory(e.target.value as IngredientCategory)}
-            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
+            className="mt-1.5 w-full rounded-xl border border-forest/20 bg-white px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#17291F] dark:text-cream"
           >
             {INGREDIENT_CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -161,9 +286,10 @@ const IngredientFormBody: React.FC<{
             ))}
           </select>
         </div>
-      </div>
+      </section>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      {/* 3. Purchase & Expiry Dates */}
+      <section className="grid gap-4 sm:grid-cols-2">
         <div>
           <label
             htmlFor={`${formId}-purchase`}
@@ -175,12 +301,15 @@ const IngredientFormBody: React.FC<{
             id={`${formId}-purchase`}
             type="date"
             value={purchaseDate}
+            aria-invalid={Boolean(errors.purchaseDate)}
             onChange={(e) => setPurchaseDate(e.target.value)}
             className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
             required
           />
           {errors.purchaseDate ? (
-            <p className="mt-1 text-xs text-spoil">{errors.purchaseDate}</p>
+            <p role="alert" className="mt-1 text-xs text-spoil">
+              {errors.purchaseDate}
+            </p>
           ) : null}
         </div>
 
@@ -195,17 +324,21 @@ const IngredientFormBody: React.FC<{
             id={`${formId}-expiry`}
             type="date"
             value={expiryDate}
+            aria-invalid={Boolean(errors.expiryDate)}
             onChange={(e) => setExpiryDate(e.target.value)}
             className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
             required
           />
           {errors.expiryDate ? (
-            <p className="mt-1 text-xs text-spoil">{errors.expiryDate}</p>
+            <p role="alert" className="mt-1 text-xs text-spoil">
+              {errors.expiryDate}
+            </p>
           ) : null}
         </div>
-      </div>
+      </section>
 
-      <div>
+      {/* 4. Storage or Usage Notes */}
+      <section>
         <label
           htmlFor={`${formId}-notes`}
           className="block text-xs font-semibold uppercase tracking-wider text-forest-dark/80 dark:text-cream/80"
@@ -217,35 +350,43 @@ const IngredientFormBody: React.FC<{
           type="text"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="e.g. Opened carton, top shelf"
+          placeholder="e.g. Opened carton, crisper drawer, use for stir-fry"
           className="mt-1.5 w-full rounded-xl border border-forest/20 bg-cream/60 px-3.5 py-2.5 text-sm text-forest-dark dark:border-white/15 dark:bg-[#101C15] dark:text-cream"
         />
-      </div>
+      </section>
 
-      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-forest-dark dark:text-cream">
+      {/* 5. Meal-Priority Toggle */}
+      <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-forest/15 bg-cream/55 px-4 py-3 text-sm text-forest-dark transition hover:bg-sand/50 dark:border-white/10 dark:bg-[#101C15]/60 dark:text-cream dark:hover:bg-white/5">
         <input
           type="checkbox"
           checked={isPriority}
           onChange={(e) => setIsPriority(e.target.checked)}
           className="h-4 w-4 rounded accent-forest"
         />
-        Prioritize this ingredient for upcoming meals
+        <span>Prioritize this ingredient for upcoming meals</span>
       </label>
 
-      <div className="flex justify-end gap-3 pt-2">
+      {/* 6. Cancel & Add to Pantry Actions */}
+      <div className="flex flex-wrap justify-end gap-3 border-t border-forest/10 pt-4 dark:border-white/10">
         <button
           type="button"
           onClick={onClose}
-          className="rounded-xl border border-forest/20 px-4 py-2 text-sm font-medium text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
+          className="rounded-xl border border-forest/20 px-4 py-2.5 text-sm font-medium text-forest-dark transition hover:bg-sand dark:border-white/15 dark:text-cream dark:hover:bg-white/10"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-xl bg-forest px-5 py-2 text-sm font-semibold text-cream transition hover:bg-forest-mid disabled:opacity-60 dark:bg-lime dark:text-forest-dark"
+          className="rounded-xl bg-forest px-5 py-2.5 text-sm font-semibold text-cream transition hover:bg-forest-mid disabled:opacity-60 dark:bg-lime dark:text-forest-dark"
         >
-          {editingItem ? 'Save Changes' : 'Add to Pantry'}
+          {submitting
+            ? editingItem
+              ? 'Saving...'
+              : 'Adding...'
+            : editingItem
+              ? 'Save Changes'
+              : 'Add to Pantry'}
         </button>
       </div>
     </form>
@@ -263,6 +404,7 @@ export const IngredientFormModal: React.FC<IngredientFormModalProps> = ({
     onClose={onClose}
     title={editingItem ? 'Edit Ingredient' : 'Add Pantry Ingredient'}
     subtitle="Expiry status is calculated automatically from your local calendar date."
+    maxWidthClass="max-w-2xl"
   >
     {open ? (
       <IngredientFormBody

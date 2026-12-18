@@ -7,7 +7,7 @@ import { useAppData } from '@/hooks/useAppData';
 import { enrichPantryWithExpiry } from '@/services/inventory/expiryService';
 import { matchRecipesToPantry } from '@/services/recipes/recipeMatcher';
 import { MealSlot, RecipeDifficulty, RecipeMatchResult } from '@/types';
-import { normalizeIngredientName } from '@/utils/validation';
+import { getMissingShoppingItemsForRecipe } from '@/services/planner/shoppingGenerator';
 import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
 import { RecipeCard } from '@/components/recipes/RecipeCard';
@@ -86,30 +86,7 @@ const RecipesPage: React.FC = () => {
   }, [allMatches, searchQuery, mealFilter, difficultyFilter, dietaryFilter, readinessFilter]);
 
   const handleAddMissingToShopping = async (match: RecipeMatchResult): Promise<number> => {
-    const existingKeys = new Set(
-      shoppingList.filter((s) => !s.purchased).map((s) => normalizeIngredientName(s.name))
-    );
-    const toAdd = match.ingredientStatuses
-      .filter(
-        (status) =>
-          !status.ingredient.optional &&
-          (status.availability === 'missing' || status.availability === 'partial') &&
-          status.missingQuantity > 0 &&
-          !existingKeys.has(normalizeIngredientName(status.ingredient.name))
-      )
-      .map((status) => ({
-        name: status.ingredient.name,
-        quantity: status.missingQuantity,
-        unit: status.ingredient.unit,
-        category: status.ingredient.category,
-        purchased: false,
-        source: 'recipe' as const,
-        note:
-          status.availability === 'partial'
-            ? `Remaining needed for ${match.recipe.title}`
-            : `For ${match.recipe.title}`,
-      }));
-
+    const toAdd = getMissingShoppingItemsForRecipe(match, shoppingList);
     if (toAdd.length > 0) {
       await addShoppingItems(toAdd);
     }

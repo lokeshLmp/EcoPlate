@@ -1,4 +1,16 @@
+import { DayOfWeek } from '@/types';
+import { WEEKDAY_LABELS } from '@/constants';
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY_FULL_NAMES = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
 
 /**
  * Formats a Date object as local YYYY-MM-DD without UTC timezone drift.
@@ -67,6 +79,14 @@ export function getWeekStartDate(date: Date = new Date()): string {
 }
 
 /**
+ * Maps Date.getDay() (Sun=0..Sat=6) to EcoPlate's Monday-first DayOfWeek (0..6).
+ */
+export function getDayOfWeekIndex(date: Date = new Date()): DayOfWeek {
+  const day = date.getDay();
+  return (day === 0 ? 6 : day - 1) as DayOfWeek;
+}
+
+/**
  * Formats YYYY-MM-DD into a concise readable label such as "Dec 16, 2026".
  */
 export function formatDisplayDate(dateStr: string): string {
@@ -84,4 +104,89 @@ export function formatShortDayDate(weekStartStr: string, dayOffset: number): str
   const parsed = parseLocalDate(target);
   if (!parsed) return target;
   return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/**
+ * Formats a 7-day range handling same-month, month-boundary, and year-boundary transitions.
+ */
+export function formatWeekRangeLabel(weekStartStr: string): string {
+  const start = parseLocalDate(weekStartStr);
+  const endStr = addDaysToDateString(weekStartStr, 6);
+  const end = parseLocalDate(endStr);
+  if (!start || !end) return `${weekStartStr} – ${endStr}`;
+
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+
+  if (sameMonth) {
+    const startPart = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `${startPart} – ${end.getDate()}, ${end.getFullYear()}`;
+  }
+  if (sameYear) {
+    const startPart = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const endPart = end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `${startPart} – ${endPart}, ${end.getFullYear()}`;
+  }
+  return `${formatDisplayDate(weekStartStr)} – ${formatDisplayDate(endStr)}`;
+}
+
+/**
+ * Returns a human-readable relative label for a Monday week start date.
+ */
+export function getRelativeWeekLabel(
+  weekStartStr: string,
+  referenceDate: Date = new Date()
+): string {
+  const currentWeekStart = getWeekStartDate(referenceDate);
+  const diffDays = diffCalendarDays(weekStartStr, parseLocalDate(currentWeekStart) ?? referenceDate);
+  if (diffDays === null) return 'Selected Week';
+  const diffWeeks = Math.round(diffDays / 7);
+  if (diffWeeks === 0) return 'This Week';
+  if (diffWeeks === 1) return 'Next Week';
+  if (diffWeeks === -1) return 'Last Week';
+  if (diffWeeks > 1) return `In ${diffWeeks} Weeks`;
+  return `${Math.abs(diffWeeks)} Weeks Ago`;
+}
+
+export interface DayCalendarMeta {
+  dayIndex: DayOfWeek;
+  isoDate: string;
+  weekdayShort: string;
+  weekdayFull: string;
+  dayNumber: string;
+  monthShort: string;
+  shortDateLabel: string;
+  fullDateLabel: string;
+  isToday: boolean;
+}
+
+/**
+ * Builds calendar metadata for one day slot in a week.
+ */
+export function getDayCalendarInfo(
+  weekStartStr: string,
+  dayIndex: DayOfWeek,
+  referenceDate: Date = new Date()
+): DayCalendarMeta {
+  const isoDate = addDaysToDateString(weekStartStr, dayIndex);
+  const parsed = parseLocalDate(isoDate);
+  const todayIso = toLocalDateString(referenceDate);
+
+  return {
+    dayIndex,
+    isoDate,
+    weekdayShort: WEEKDAY_LABELS[dayIndex],
+    weekdayFull: WEEKDAY_FULL_NAMES[dayIndex],
+    dayNumber: parsed ? String(parsed.getDate()) : isoDate.slice(-2),
+    monthShort: parsed ? parsed.toLocaleDateString('en-US', { month: 'short' }) : '',
+    shortDateLabel: formatShortDayDate(weekStartStr, dayIndex),
+    fullDateLabel: parsed
+      ? `${WEEKDAY_FULL_NAMES[dayIndex]}, ${parsed.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })}`
+      : isoDate,
+    isToday: isoDate === todayIso,
+  };
 }
