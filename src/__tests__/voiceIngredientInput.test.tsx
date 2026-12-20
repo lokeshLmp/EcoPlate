@@ -1,3 +1,4 @@
+import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,6 +11,8 @@ import { storageService } from '@/services/storage/ecoPlateDb';
 import { parseVoiceIngredientTranscript } from '@/utils/voiceIngredientParser';
 import {
   BrowserSpeechRecognition,
+  consolidateTranscriptSegments,
+  DEFAULT_SPEECH_LANG,
   SpeechRecognitionErrorEventLike,
   SpeechRecognitionEventLike,
 } from '@/hooks/useSpeechRecognition';
@@ -21,12 +24,15 @@ class MockSpeechRecognition implements BrowserSpeechRecognition {
   lang = 'en-US';
   maxAlternatives = 1;
   onstart: (() => void) | null = null;
+  onaudiostart: (() => void) | null = null;
+  onspeechstart: (() => void) | null = null;
   onspeechend: (() => void) | null = null;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null = null;
   onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null = null;
   onend: (() => void) | null = null;
   start = vi.fn(() => {
     this.onstart?.();
+    this.onaudiostart?.();
   });
   stop = vi.fn(() => {
     this.onend?.();
@@ -37,6 +43,10 @@ class MockSpeechRecognition implements BrowserSpeechRecognition {
 
   constructor() {
     MockSpeechRecognition.instances.push(this);
+  }
+
+  emitSpeechStart() {
+    this.onspeechstart?.();
   }
 
   emitInterim(text: string) {
@@ -68,14 +78,28 @@ class MockSpeechRecognition implements BrowserSpeechRecognition {
     this.onend?.();
   }
 
+  emitMultiSegment(segments: Array<{ text: string; isFinal: boolean }>, resultIndex = 0) {
+    const results: Record<number, SpeechRecognitionEventLike['results'][number]> & { length: number } = {
+      length: segments.length,
+    };
+    segments.forEach((seg, idx) => {
+      results[idx] = {
+        isFinal: seg.isFinal,
+        length: 1,
+        0: { transcript: seg.text },
+      };
+    });
+    this.onresult?.({ resultIndex, results });
+  }
+
   emitError(error: string, message?: string) {
     this.onerror?.({ error, message });
     this.onend?.();
   }
 }
 
-function renderPantry() {
-  return render(
+function renderPantry(strictMode = false) {
+  const tree = (
     <AppDataProvider>
       <ThemeProvider>
         <MemoryRouter initialEntries={['/pantry']}>
@@ -86,6 +110,7 @@ function renderPantry() {
       </ThemeProvider>
     </AppDataProvider>
   );
+  return render(strictMode ? <React.StrictMode>{tree}</React.StrictMode> : tree);
 }
 
 describe('Voice ingredient parser and SpeechRecognition UI', () => {
@@ -111,6 +136,25 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     }
   });
 
+  it('consolidates multi-segment results and deduplicates repeated phrases', () => {
+    const consolidated = consolidateTranscriptSegments({
+      length: 3,
+      0: { isFinal: true, length: 1, 0: { transcript: 'two kilograms' } },
+      1: { isFinal: true, length: 1, 0: { transcript: 'two kilograms' } },
+      2: { isFinal: false, length: 1, 0: { transcript: 'of onions' } },
+    });
+    expect(consolidated).toEqual({
+      finalText: 'two kilograms',
+      interimText: 'of onions',
+    });
+
+    const repeated = consolidateTranscriptSegments({
+      length: 1,
+      0: { isFinal: true, length: 1, 0: { transcript: 'fresh spinach fresh spinach' } },
+    });
+    expect(repeated.finalText).toBe('fresh spinach');
+  });
+
   it('parses ordinary phrases, structured quantities/units, and rejects ambiguous units', () => {
     expect(parseVoiceIngredientTranscript('fresh spinach')).toEqual({
       rawTranscript: 'fresh spinach',
@@ -131,13 +175,11 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
       detectedUnit: 'pcs',
     });
 
-    // Ambiguous phrases stay intact without guessing unsupported units
     expect(parseVoiceIngredientTranscript('a handful of spinach')).toEqual({
       rawTranscript: 'a handful of spinach',
       ingredientName: 'A handful of spinach',
     });
 
-    // Non-positive quantities are never extracted
     expect(parseVoiceIngredientTranscript('0 kilograms of carrots')).toEqual({
       rawTranscript: '0 kilograms of carrots',
       ingredientName: '0 kilograms of carrots',
@@ -166,12 +208,12 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     expect(await screen.findByText('Whole milk')).toBeInTheDocument();
   });
 
-  it('supports webkitSpeechRecognition fallback, interim/final transcript insertion, manual edit, and no auto-submit', async () => {
+  it('uses en-IN by default, tracks full lifecycle, commits interim transcripts on onend, and works under StrictMode', async () => {
     delete (window as unknown as Record<string, unknown>).SpeechRecognition;
     (window as unknown as Record<string, unknown>).webkitSpeechRecognition = MockSpeechRecognition;
 
     const user = userEvent.setup();
-    renderPantry();
+    renderPantry(true);
 
     const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
     await user.click(addButtons[0]!);
@@ -181,16 +223,26 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     await user.click(micBtn);
 
     const instance = MockSpeechRecognition.instances[0]!;
-    expect(instance).toBeDefined();
+    expect(instance.lang).toBe(DEFAULT_SPEECH_LANG);
+    expect(instance.continuous).toBe(false);
+    expect(instance.interimResults).toBe(true);
+    expect(instance.maxAlternatives).toBe(1);
     expect(instance.start).toHaveBeenCalledTimes(1);
 
+    // Speech start transitions UI to speech-detected state
     act(() => {
-      instance.emitInterim('two kilo');
+      instance.emitSpeechStart();
     });
-    expect(within(dialog).getByText(/Hearing: "two kilo"/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Speech detected/i)).toBeInTheDocument();
+
+    // Interim-only result followed directly by onend (Chrome/Edge quirk) must still commit!
+    act(() => {
+      instance.emitInterim('Two kilograms of potatoes');
+    });
+    expect(within(dialog).getByText(/Hearing: "Two kilograms of potatoes"/i)).toBeInTheDocument();
 
     act(() => {
-      instance.emitFinal('Two kilograms of potatoes');
+      instance.onend?.();
     });
 
     const nameInput = within(dialog).getByLabelText(/Ingredient Name/i) as HTMLInputElement;
@@ -204,7 +256,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     // Never auto-submits the modal
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
-    // User can manually refine recognized text before submitting
+    // Editable before saving
     await user.clear(nameInput);
     await user.type(nameInput, 'Yukon Gold Potatoes');
     await user.click(within(dialog).getByRole('button', { name: /Add to Pantry/i }));
@@ -212,6 +264,32 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Yukon Gold Potatoes')).toBeInTheDocument();
     });
+  });
+
+  it('keeps multi-segment transcripts intact without dropping earlier finalized words', async () => {
+    (window as unknown as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
+
+    const user = userEvent.setup();
+    renderPantry();
+
+    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
+    await user.click(addButtons[0]!);
+    const dialog = await screen.findByRole('dialog');
+
+    await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
+    const instance = MockSpeechRecognition.instances[0]!;
+    act(() => {
+      instance.emitMultiSegment(
+        [
+          { text: 'fresh green', isFinal: true },
+          { text: 'coriander leaves', isFinal: true },
+        ],
+        1
+      );
+    });
+
+    const nameInput = within(dialog).getByLabelText(/Ingredient Name/i) as HTMLInputElement;
+    expect(nameInput.value).toBe('Fresh green coriander leaves');
   });
 
   it('never silently overwrites existing entered values when dictating', async () => {
@@ -238,7 +316,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     expect(within(dialog).getByRole('button', { name: /Apply Transcript/i })).toBeInTheDocument();
   });
 
-  it('handles permission denial, recognition errors, stop button, and unmount cleanup safely', async () => {
+  it('surfaces all recognition errors cleanly, does not fake success on empty speech, stops cleanly, and aborts on unmount', async () => {
     (window as unknown as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
 
     const user = userEvent.setup();
@@ -248,32 +326,44 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     await user.click(addButtons[0]!);
     const dialog = await screen.findByRole('dialog');
 
-    // Permission denied recovers cleanly
-    await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
-    act(() => {
-      MockSpeechRecognition.instances[0]!.emitError('not-allowed');
-    });
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Microphone access was denied/i);
+    const cases: Array<[string, RegExp]> = [
+      ['not-allowed', /Microphone access was denied/i],
+      ['service-not-allowed', /service is not allowed/i],
+      ['audio-capture', /No working microphone/i],
+      ['no-speech', /No speech was detected/i],
+      ['network', /network error/i],
+      ['aborted', /interrupted before finishing/i],
+    ];
 
-    // Recognition error recovers cleanly
-    await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
-    act(() => {
-      MockSpeechRecognition.instances[1]!.emitError('network');
-    });
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/network error/i);
+    for (let i = 0; i < cases.length; i += 1) {
+      const [code, pattern] = cases[i]!;
+      await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
+      act(() => {
+        MockSpeechRecognition.instances[i]!.emitError(code);
+      });
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(pattern);
+    }
 
-    // Explicit stop listening calls recognition.stop()
+    // Empty session ending shows no misleading success confirmation
     await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
-    const activeInstance = MockSpeechRecognition.instances[2]!;
+    const emptyInstance = MockSpeechRecognition.instances[cases.length]!;
+    act(() => {
+      emptyInstance.onend?.();
+    });
+    expect(within(dialog).queryByText(/Transcription captured/i)).not.toBeInTheDocument();
+
+    // Explicit stop button calls recognition.stop()
+    await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
+    const activeInstance = MockSpeechRecognition.instances[cases.length + 1]!;
     await user.click(within(dialog).getByRole('button', { name: /^Stop$/i }));
     expect(activeInstance.stop).toHaveBeenCalledTimes(1);
 
-    // Closing modal while listening triggers recognition.abort() cleanup
+    // Closing modal while listening calls recognition.abort()
     await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
-    const listeningInstance = MockSpeechRecognition.instances[3]!;
+    const unmountInstance = MockSpeechRecognition.instances[cases.length + 2]!;
     await user.click(within(dialog).getByRole('button', { name: /^Cancel$/i }));
     await waitFor(() => {
-      expect(listeningInstance.abort).toHaveBeenCalled();
+      expect(unmountInstance.abort).toHaveBeenCalled();
     });
   });
 });

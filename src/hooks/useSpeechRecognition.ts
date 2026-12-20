@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+export const DEFAULT_SPEECH_LANG = 'en-IN';
+const START_TIMEOUT_MS = 12000;
+const STOP_TIMEOUT_MS = 2500;
+
 export type SpeechRecognitionStatus =
   | 'idle'
   | 'requesting-permission'
+  | 'starting'
   | 'listening'
+  | 'speech-detected'
   | 'processing'
   | 'success'
   | 'unsupported'
@@ -40,6 +46,8 @@ export interface BrowserSpeechRecognition {
   lang: string;
   maxAlternatives?: number;
   onstart: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
   onspeechend?: (() => void) | null;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
@@ -62,6 +70,66 @@ export function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor 
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+/**
+ * Collapses exact duplicate consecutive phrase repetitions produced by some
+ * mobile/desktop Web Speech API engines (e.g. "fresh spinach fresh spinach").
+ */
+function collapseExactRepeatedPhrase(text: string): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  const words = normalized.split(' ');
+  if (words.length >= 2 && words.length % 2 === 0) {
+    const half = words.length / 2;
+    const first = words.slice(0, half).join(' ').toLowerCase();
+    const second = words.slice(half).join(' ').toLowerCase();
+    if (first === second) {
+      return words.slice(0, half).join(' ');
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Consolidates all entries in a SpeechRecognitionResultList (from index 0)
+ * without losing earlier finalized segments or duplicating repeated chunks.
+ */
+export function consolidateTranscriptSegments(
+  results: SpeechRecognitionEventLike['results']
+): { finalText: string; interimText: string } {
+  const finalParts: string[] = [];
+  const interimParts: string[] = [];
+
+  for (let i = 0; i < results.length; i += 1) {
+    const result = results[i];
+    const raw = result?.[0]?.transcript;
+    if (typeof raw !== 'string') continue;
+    const cleaned = collapseExactRepeatedPhrase(raw);
+    if (!cleaned) continue;
+
+    if (result?.isFinal) {
+      const prev = finalParts[finalParts.length - 1];
+      if (!prev || prev.toLowerCase() !== cleaned.toLowerCase()) {
+        // Avoid Android Chrome cumulative-segment duplication
+        if (prev && cleaned.toLowerCase().startsWith(prev.toLowerCase() + ' ')) {
+          finalParts[finalParts.length - 1] = cleaned;
+        } else {
+          finalParts.push(cleaned);
+        }
+      }
+    } else {
+      const prev = interimParts[interimParts.length - 1];
+      if (!prev || prev.toLowerCase() !== cleaned.toLowerCase()) {
+        interimParts.push(cleaned);
+      }
+    }
+  }
+
+  return {
+    finalText: collapseExactRepeatedPhrase(finalParts.join(' ')),
+    interimText: collapseExactRepeatedPhrase(interimParts.join(' ')),
+  };
+}
+
 interface UseSpeechRecognitionOptions {
   lang?: string;
   onFinalTranscript?: (transcript: string) => void;
@@ -73,15 +141,20 @@ export interface UseSpeechRecognitionResult {
   interimTranscript: string;
   finalTranscript: string;
   errorMessage: string | null;
+  speechDetected: boolean;
+  lang: string;
   startListening: () => void;
   stopListening: () => void;
   reset: () => void;
 }
 
+const UNSUPPORTED_MESSAGE =
+  'Voice input is unavailable in this browser. Supported browsers include desktop Chrome and Edge over HTTPS; you can type ingredients manually below.';
+
 export function useSpeechRecognition(
   options: UseSpeechRecognitionOptions = {}
 ): UseSpeechRecognitionResult {
-  const { lang, onFinalTranscript } = options;
+  const { lang = DEFAULT_SPEECH_LANG, onFinalTranscript } = options;
   const isSupported = getSpeechRecognitionConstructor() !== null;
 
   const [status, setStatus] = useState<SpeechRecognitionStatus>(() =>
@@ -90,35 +163,43 @@ export function useSpeechRecognition(
   const [interimTranscript, setInterimTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(() =>
-    isSupported
-      ? null
-      : 'Voice input is unavailable in this browser. Supported browsers include desktop Chrome and Edge; you can type ingredients manually below.'
+    isSupported ? null : UNSUPPORTED_MESSAGE
   );
+  const [speechDetected, setSpeechDetected] = useState(false);
 
+  const mountedRef = useRef(true);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const manualAbortRef = useRef(false);
-  const hasFinalResultRef = useRef(false);
+  const committedRef = useRef(false);
   const hasErrorStatusRef = useRef(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestFinalRef = useRef('');
+  const latestInterimRef = useRef('');
+  const startTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onFinalRef = useRef(onFinalTranscript);
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
 
-  const clearSafetyTimer = useCallback(() => {
-    if (timeoutRef.current !== null) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
+  const clearTimers = useCallback(() => {
+    if (startTimerRef.current !== null) {
+      clearTimeout(startTimerRef.current);
+      startTimerRef.current = null;
+    }
+    if (stopTimerRef.current !== null) {
+      clearTimeout(stopTimerRef.current);
+      stopTimerRef.current = null;
     }
   }, []);
 
-  const cleanupRecognition = useCallback(
-    (abortSession: boolean) => {
-      clearSafetyTimer();
-      const instance = recognitionRef.current;
+  const detachAndClearInstance = useCallback(
+    (instance: BrowserSpeechRecognition | null, abortSession: boolean) => {
+      clearTimers();
       if (!instance) return;
       instance.onstart = null;
+      instance.onaudiostart = null;
+      instance.onspeechstart = null;
       instance.onspeechend = null;
       instance.onresult = null;
       instance.onerror = null;
@@ -127,70 +208,132 @@ export function useSpeechRecognition(
         try {
           instance.abort();
         } catch {
-          // Ignore already-ended recognition session errors
+          // Ignore already-terminated recognition session errors
         }
       }
-      recognitionRef.current = null;
+      if (recognitionRef.current === instance) {
+        recognitionRef.current = null;
+      }
     },
-    [clearSafetyTimer]
+    [clearTimers]
   );
 
+  const commitTranscript = useCallback((rawText: string): boolean => {
+    const cleaned = collapseExactRepeatedPhrase(rawText);
+    if (!cleaned || committedRef.current || !mountedRef.current) {
+      return false;
+    }
+    committedRef.current = true;
+    latestFinalRef.current = cleaned;
+    latestInterimRef.current = '';
+    setInterimTranscript('');
+    setFinalTranscript(cleaned);
+    setStatus('success');
+    onFinalRef.current?.(cleaned);
+    return true;
+  }, []);
+
   useEffect(() => {
+    // Re-enable mountedRef on React 19 StrictMode remount
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       manualAbortRef.current = true;
-      cleanupRecognition(true);
+      detachAndClearInstance(recognitionRef.current, true);
     };
-  }, [cleanupRecognition]);
+  }, [detachAndClearInstance]);
 
   const reset = useCallback(() => {
     manualAbortRef.current = true;
-    cleanupRecognition(true);
+    detachAndClearInstance(recognitionRef.current, true);
+    committedRef.current = false;
+    hasErrorStatusRef.current = false;
+    latestFinalRef.current = '';
+    latestInterimRef.current = '';
+    if (!mountedRef.current) return;
     setInterimTranscript('');
     setFinalTranscript('');
-    setErrorMessage(
-      isSupported
-        ? null
-        : 'Voice input is unavailable in this browser. Supported browsers include desktop Chrome and Edge; you can type ingredients manually below.'
-    );
+    setSpeechDetected(false);
+    setErrorMessage(isSupported ? null : UNSUPPORTED_MESSAGE);
     setStatus(isSupported ? 'idle' : 'unsupported');
-  }, [cleanupRecognition, isSupported]);
+  }, [detachAndClearInstance, isSupported]);
 
   const stopListening = useCallback(() => {
-    clearSafetyTimer();
     const instance = recognitionRef.current;
     if (!instance) {
-      setStatus((prev) =>
-        prev === 'listening' || prev === 'requesting-permission' ? 'idle' : prev
-      );
+      clearTimers();
+      if (mountedRef.current) {
+        setStatus((prev) =>
+          prev === 'requesting-permission' ||
+          prev === 'starting' ||
+          prev === 'listening' ||
+          prev === 'speech-detected' ||
+          prev === 'processing'
+            ? committedRef.current
+              ? 'success'
+              : 'idle'
+            : prev
+        );
+      }
       return;
     }
-    setStatus((prev) => (prev === 'listening' ? 'processing' : prev));
+
+    if (mountedRef.current) {
+      setStatus('processing');
+    }
+
+    // Safety timer: if a browser never fires onend after stop(), finalize or recover cleanly
+    if (stopTimerRef.current !== null) {
+      clearTimeout(stopTimerRef.current);
+    }
+    stopTimerRef.current = setTimeout(() => {
+      if (recognitionRef.current === instance) {
+        detachAndClearInstance(instance, true);
+        if (!mountedRef.current) return;
+        const fallback = latestFinalRef.current || latestInterimRef.current;
+        if (!fallback || !commitTranscript(fallback)) {
+          setInterimTranscript('');
+          setStatus(hasErrorStatusRef.current ? 'error' : committedRef.current ? 'success' : 'idle');
+        }
+      }
+    }, STOP_TIMEOUT_MS);
+
     try {
       instance.stop();
     } catch {
-      cleanupRecognition(false);
-      setStatus(hasFinalResultRef.current ? 'success' : 'idle');
+      detachAndClearInstance(instance, false);
+      if (!mountedRef.current) return;
+      const fallback = latestFinalRef.current || latestInterimRef.current;
+      if (!fallback || !commitTranscript(fallback)) {
+        setInterimTranscript('');
+        setStatus(committedRef.current ? 'success' : 'idle');
+      }
     }
-  }, [cleanupRecognition, clearSafetyTimer]);
+  }, [clearTimers, commitTranscript, detachAndClearInstance]);
 
   const startListening = useCallback(() => {
     const RecognitionCtor = getSpeechRecognitionConstructor();
     if (!RecognitionCtor) {
       setStatus('unsupported');
-      setErrorMessage(
-        'Voice input is unavailable in this browser. Supported browsers include desktop Chrome and Edge; you can type ingredients manually below.'
-      );
+      setErrorMessage(UNSUPPORTED_MESSAGE);
+      return;
+    }
+
+    // Guard against duplicate overlapping sessions from double-clicks
+    if (recognitionRef.current !== null) {
       return;
     }
 
     manualAbortRef.current = false;
-    hasFinalResultRef.current = false;
+    committedRef.current = false;
     hasErrorStatusRef.current = false;
-    cleanupRecognition(true);
+    latestFinalRef.current = '';
+    latestInterimRef.current = '';
 
     setInterimTranscript('');
     setFinalTranscript('');
     setErrorMessage(null);
+    setSpeechDetected(false);
     setStatus('requesting-permission');
 
     try {
@@ -198,106 +341,170 @@ export function useSpeechRecognition(
       recognition.continuous = false;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
-      recognition.lang =
-        lang ?? (typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US');
+      recognition.lang = lang;
 
-      // Prevent the UI from remaining stuck if a browser never settles permission/start events
-      timeoutRef.current = setTimeout(() => {
+      startTimerRef.current = setTimeout(() => {
         if (recognitionRef.current === recognition) {
-          cleanupRecognition(true);
+          hasErrorStatusRef.current = true;
+          detachAndClearInstance(recognition, true);
+          if (!mountedRef.current) return;
+          setInterimTranscript('');
           setStatus('error');
-          setErrorMessage('Speech recognition timed out before starting. Please try again or type manually.');
+          setErrorMessage(
+            'Speech recognition timed out before starting. Check microphone permissions and try again.'
+          );
         }
-      }, 15000);
+      }, START_TIMEOUT_MS);
 
       recognition.onstart = () => {
-        clearSafetyTimer();
-        setStatus('listening');
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        if (startTimerRef.current !== null) {
+          clearTimeout(startTimerRef.current);
+          startTimerRef.current = null;
+        }
+        setStatus('starting');
+      };
+
+      recognition.onaudiostart = () => {
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        if (startTimerRef.current !== null) {
+          clearTimeout(startTimerRef.current);
+          startTimerRef.current = null;
+        }
+        setStatus((prev) => (prev === 'speech-detected' || prev === 'processing' ? prev : 'listening'));
+      };
+
+      recognition.onspeechstart = () => {
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        setSpeechDetected(true);
+        setStatus('speech-detected');
       };
 
       recognition.onspeechend = () => {
-        setStatus((prev) => (prev === 'listening' ? 'processing' : prev));
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        setStatus((prev) => (prev === 'success' || prev === 'error' ? prev : 'processing'));
       };
 
       recognition.onresult = (event) => {
-        clearSafetyTimer();
-        let interim = '';
-        let finalized = '';
-        const startIdx = event.resultIndex ?? 0;
-
-        for (let i = startIdx; i < event.results.length; i += 1) {
-          const result = event.results[i];
-          const text = result?.[0]?.transcript ?? '';
-          if (!text) continue;
-          if (result?.isFinal) {
-            finalized += (finalized ? ' ' : '') + text;
-          } else {
-            interim += (interim ? ' ' : '') + text;
-          }
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        if (startTimerRef.current !== null) {
+          clearTimeout(startTimerRef.current);
+          startTimerRef.current = null;
         }
 
-        if (interim.trim()) {
-          setInterimTranscript(interim.trim());
+        const { finalText, interimText } = consolidateTranscriptSegments(event.results);
+
+        if (interimText || finalText) {
+          setSpeechDetected(true);
         }
 
-        const cleanFinal = finalized.trim();
-        if (cleanFinal) {
-          hasFinalResultRef.current = true;
-          setInterimTranscript('');
-          setFinalTranscript(cleanFinal);
-          setStatus('success');
-          onFinalRef.current?.(cleanFinal);
+        if (finalText) {
+          latestFinalRef.current = finalText;
+        }
+        latestInterimRef.current = interimText;
+
+        if (interimText) {
+          setInterimTranscript(interimText);
+          setStatus((prev) => (prev === 'processing' ? prev : 'speech-detected'));
+        }
+
+        // Commit immediately once finalized text is ready and no trailing interim remains
+        if (finalText && !interimText) {
+          commitTranscript(finalText);
         }
       };
 
       recognition.onerror = (event) => {
-        clearSafetyTimer();
+        if (!mountedRef.current || recognitionRef.current !== recognition) return;
+        clearTimers();
+
         if (manualAbortRef.current && event.error === 'aborted') {
           return;
         }
-        hasErrorStatusRef.current = true;
 
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        // Preserve any speech already captured if a trailing no-speech/aborted arrives
+        const captured = latestFinalRef.current || latestInterimRef.current;
+        if (event.error === 'no-speech' && captured) {
+          commitTranscript(captured);
+          return;
+        }
+
+        hasErrorStatusRef.current = true;
+        setInterimTranscript('');
+
+        if (event.error === 'not-allowed') {
           setStatus('permission-denied');
           setErrorMessage(
-            'Microphone access was denied. Enable microphone permission in your browser settings or enter the ingredient manually.'
+            'Microphone access was denied. Enable microphone permission for this site in your browser settings or type the ingredient manually.'
+          );
+          return;
+        }
+
+        if (event.error === 'service-not-allowed') {
+          setStatus('permission-denied');
+          setErrorMessage(
+            'Speech recognition service is not allowed in this browser or context. Manual entry remains available.'
+          );
+          return;
+        }
+
+        if (event.error === 'audio-capture') {
+          setStatus('error');
+          setErrorMessage(
+            'No working microphone was detected. Check that a microphone is connected and not blocked by your OS.'
           );
           return;
         }
 
         if (event.error === 'no-speech') {
           setStatus('error');
-          setErrorMessage('No speech was detected. Try speaking again or enter the ingredient manually.');
-          return;
-        }
-
-        if (event.error === 'audio-capture') {
-          setStatus('error');
-          setErrorMessage('No working microphone was detected on this device.');
+          setErrorMessage(
+            'No speech was detected. Speak clearly closer to the microphone or enter the ingredient manually.'
+          );
           return;
         }
 
         if (event.error === 'network') {
           setStatus('error');
-          setErrorMessage('Speech recognition service failed due to a network error. Please type manually.');
+          setErrorMessage(
+            'Speech recognition encountered a network error. Check your connection or enter the ingredient manually.'
+          );
+          return;
+        }
+
+        if (event.error === 'aborted') {
+          setStatus('error');
+          setErrorMessage(
+            'Voice recognition was interrupted before finishing. Press the microphone button to try again or type manually.'
+          );
           return;
         }
 
         setStatus('error');
-        setErrorMessage(event.message || 'Voice recognition encountered an error. Manual entry remains available.');
+        setErrorMessage(
+          event.message || 'Voice recognition encountered an error. Manual entry remains available.'
+        );
       };
 
       recognition.onend = () => {
-        clearSafetyTimer();
-        if (recognitionRef.current === recognition) {
-          recognitionRef.current = null;
-        }
+        if (recognitionRef.current !== recognition) return;
+        detachAndClearInstance(recognition, false);
+        if (!mountedRef.current) return;
+
         if (manualAbortRef.current) {
+          setInterimTranscript('');
           setStatus('idle');
           return;
         }
+
         if (!hasErrorStatusRef.current) {
-          setStatus(hasFinalResultRef.current ? 'success' : 'idle');
+          // Crucial Chrome/Edge fix: commit interim transcript if engine ended without isFinal=true
+          const bestTranscript = latestFinalRef.current || latestInterimRef.current;
+          if (bestTranscript && !committedRef.current) {
+            commitTranscript(bestTranscript);
+            return;
+          }
+          setStatus(committedRef.current ? 'success' : 'idle');
         }
         setInterimTranscript('');
       };
@@ -305,11 +512,14 @@ export function useSpeechRecognition(
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
-      cleanupRecognition(false);
+      detachAndClearInstance(recognitionRef.current, false);
+      if (!mountedRef.current) return;
       setStatus('error');
-      setErrorMessage('Could not start browser speech recognition. Please enter the ingredient manually.');
+      setErrorMessage(
+        'Could not start browser speech recognition. Please enter the ingredient manually.'
+      );
     }
-  }, [cleanupRecognition, clearSafetyTimer, lang]);
+  }, [clearTimers, commitTranscript, detachAndClearInstance, lang]);
 
   return {
     isSupported,
@@ -317,6 +527,8 @@ export function useSpeechRecognition(
     interimTranscript,
     finalTranscript,
     errorMessage,
+    speechDetected,
+    lang,
     startListening,
     stopListening,
     reset,

@@ -5,13 +5,14 @@ import { IngredientCategory, MeasurementUnit, PantryItem } from '@/types';
 import { addDaysToDateString, toLocalDateString } from '@/utils/date';
 import { validatePantryInput } from '@/utils/validation';
 import { ParsedVoiceIngredient, parseVoiceIngredientTranscript } from '@/utils/voiceIngredientParser';
-import { useSpeechRecognition } from '@/hooks/useSpeechRecognition';
+import { DEFAULT_SPEECH_LANG, useSpeechRecognition } from '@/hooks/useSpeechRecognition';
 import { Modal } from '@/components/common/Modal';
 import { VoiceIngredientInput } from '@/components/pantry/VoiceIngredientInput';
 
 interface IngredientFormModalProps {
   open: boolean;
   editingItem: PantryItem | null;
+  speechLang?: string;
   onClose: () => void;
   onSubmit: (values: {
     name: string;
@@ -27,9 +28,10 @@ interface IngredientFormModalProps {
 
 const IngredientFormBody: React.FC<{
   editingItem: PantryItem | null;
+  speechLang: string;
   onClose: () => void;
   onSubmit: IngredientFormModalProps['onSubmit'];
-}> = ({ editingItem, onClose, onSubmit }) => {
+}> = ({ editingItem, speechLang, onClose, onSubmit }) => {
   const formId = useId();
   const today = toLocalDateString();
 
@@ -80,8 +82,11 @@ const IngredientFormBody: React.FC<{
   };
 
   const speech = useSpeechRecognition({
+    lang: speechLang,
     onFinalTranscript: (transcript) => {
+      if (!transcript.trim()) return;
       const parsed = parseVoiceIngredientTranscript(transcript);
+      if (!parsed.ingredientName && !parsed.rawTranscript) return;
       applyParsedVoice(parsed, false);
     },
   });
@@ -152,6 +157,7 @@ const IngredientFormBody: React.FC<{
           isSpeechSupported={speech.isSupported}
           interimTranscript={speech.interimTranscript}
           speechError={speech.errorMessage}
+          speechLang={speech.lang}
           onStartVoice={speech.startListening}
           onStopVoice={speech.stopListening}
         />
@@ -396,6 +402,7 @@ const IngredientFormBody: React.FC<{
 export const IngredientFormModal: React.FC<IngredientFormModalProps> = ({
   open,
   editingItem,
+  speechLang = DEFAULT_SPEECH_LANG,
   onClose,
   onSubmit,
 }) => (
@@ -410,6 +417,7 @@ export const IngredientFormModal: React.FC<IngredientFormModalProps> = ({
       <IngredientFormBody
         key={editingItem?.id ?? 'new-ingredient'}
         editingItem={editingItem}
+        speechLang={speechLang}
         onClose={onClose}
         onSubmit={onSubmit}
       />
