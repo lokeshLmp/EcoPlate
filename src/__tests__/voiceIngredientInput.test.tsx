@@ -113,6 +113,15 @@ function renderPantry(strictMode = false) {
   return render(strictMode ? <React.StrictMode>{tree}</React.StrictMode> : tree);
 }
 
+async function openAddIngredientModal(user: ReturnType<typeof userEvent.setup>) {
+  const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
+  await waitFor(() => {
+    expect(addButtons[0]!).toBeEnabled();
+  });
+  await user.click(addButtons[0]!);
+  return screen.findByRole('dialog');
+}
+
 describe('Voice ingredient parser and SpeechRecognition UI', () => {
   const originalSpeech = (window as unknown as Record<string, unknown>).SpeechRecognition;
   const originalWebkit = (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
@@ -193,10 +202,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     const user = userEvent.setup();
     renderPantry();
 
-    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
-    await user.click(addButtons[0]!);
-
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openAddIngredientModal(user);
     const voiceBtn = within(dialog).getByRole('button', {
       name: /Voice ingredient input unavailable in this browser/i,
     });
@@ -215,10 +221,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     const user = userEvent.setup();
     renderPantry(true);
 
-    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
-    await user.click(addButtons[0]!);
-
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openAddIngredientModal(user);
     const micBtn = within(dialog).getByRole('button', { name: /Start voice ingredient input/i });
     await user.click(micBtn);
 
@@ -272,9 +275,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     const user = userEvent.setup();
     renderPantry();
 
-    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
-    await user.click(addButtons[0]!);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openAddIngredientModal(user);
 
     await user.click(within(dialog).getByRole('button', { name: /Start voice ingredient input/i }));
     const instance = MockSpeechRecognition.instances[0]!;
@@ -298,9 +299,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     const user = userEvent.setup();
     renderPantry();
 
-    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
-    await user.click(addButtons[0]!);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openAddIngredientModal(user);
 
     const nameInput = within(dialog).getByLabelText(/Ingredient Name/i) as HTMLInputElement;
     await user.type(nameInput, 'Heirloom Tomatoes');
@@ -322,9 +321,7 @@ describe('Voice ingredient parser and SpeechRecognition UI', () => {
     const user = userEvent.setup();
     renderPantry();
 
-    const addButtons = await screen.findAllByRole('button', { name: /Add Ingredient/i });
-    await user.click(addButtons[0]!);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openAddIngredientModal(user);
 
     const cases: Array<[string, RegExp]> = [
       ['not-allowed', /Microphone access was denied/i],
